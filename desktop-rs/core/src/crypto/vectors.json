@@ -1,0 +1,63 @@
+[
+ {
+  "name": "v5-600k",
+  "format": "v5",
+  "ids": [
+   "note-id-aaaa-0001"
+  ],
+  "password": "correct horse battery",
+  "plaintext": "Line one\nLine two \u2713 \u65e5\u672c\u8a9e \ud83d\ude00 \"quotes\" \\ back\n",
+  "cipherB64": "eyJ2Ijo1LCJrZGYiOiJwYmtkZjItc2hhMjU2IiwiaXRlciI6NjAwMDAwLCJzYWx0IjoibFp6UjkwSjZNQzVidVRlakcxeXE5UT09IiwiaXYiOiJnTmtNeDZtTU1McHlJR1VwIiwiY3QiOiI1QlNaQXNPNWJ4b1lyM1lZU1FzRzFjUFkzTS9rUStSWThKcDJ1QlZuNU1WM0tvc3hmY21VY2ZtR214RWxjdUlXdy9CQUtWb2hsbHlDWkx5MG5MTFRIRXdOUlhsdCIsInRhZyI6IlUyQWhDUFFzWmwzVURsNDVibklyQlE9PSJ9"
+ },
+ {
+  "name": "v5-100k",
+  "format": "v5",
+  "ids": [
+   "note-id-bbbb-0002"
+  ],
+  "password": "p\u00e4ssw\u00f6rd \u2713 1234",
+  "plaintext": "",
+  "cipherB64": "eyJ2Ijo1LCJrZGYiOiJwYmtkZjItc2hhMjU2IiwiaXRlciI6MTAwMDAwLCJzYWx0IjoiejR0Y2tKNWlZQ3gwM2gvejN1MVZLdz09IiwiaXYiOiJTWGRtbmVYbXFhd0ZHa2pMIiwiY3QiOiJKUDI0MGZSakJiMWxvbW89IiwidGFnIjoiSHVvOXNJMitCWlFlbDlTeENuY09JQT09In0="
+ },
+ {
+  "name": "v5-conflict-aad",
+  "format": "v5",
+  "ids": [
+   "copy-id-cccc-0003",
+   "orig-id-dddd-0004"
+  ],
+  "password": "correct horse battery",
+  "plaintext": "sealed under the original id",
+  "cipherB64": "eyJ2Ijo1LCJrZGYiOiJwYmtkZjItc2hhMjU2IiwiaXRlciI6MTAwMDAwLCJzYWx0Ijoibm0rMkRTNGtRWEpZaCtZdUpqUlhzZz09IiwiaXYiOiJ3dlVKWldXUXVjVitHVjJSIiwiY3QiOiIweTJ5ZDZCQ0FSaU9xS3ZHOTF0UUdERU5SbWFtNWlocU1UZGRTV0lGR08raDB1WlRLMHBRIiwidGFnIjoiVlRSUUZadmFsTXJsOWZrY1FJckdmdz09In0="
+ },
+ {
+  "name": "v4-default-iter",
+  "format": "v4",
+  "ids": [
+   "x"
+  ],
+  "password": "correct horse battery",
+  "plaintext": "v4 note \u2713 ![a](cognotez-media://mg5w30vvs3emcw8uz3)",
+  "cipherB64": "eyJ2IjoxLCJhbGciOiJBRVMtMjU2LUdDTSIsImtkZiI6IlBCS0RGMi1TSEEyNTYiLCJpdGVyIjoyMTAwMDAsInNhbHQiOiIwdWI3NkhOcGFybFhZTSt1aWc1elpnPT0iLCJpdiI6ImNnS1VvajVpR1U3TmNJWUQiLCJjdCI6IlNhVE9OcDFkL2NySG84Vmw5T2FkaWhQRXh0Nm5ldHpvdVZ3bnlQbTV1aktLdHQxbXpKaVBrRHpiUklvazJ5M1RyNWZMWGlUaHNDRWNUd2V2czBZTVFuUDF4Zz09IiwidGFnIjoickxtcXNYcHhySDRMbjF1dkxFRndVZz09In0="
+ },
+ {
+  "name": "v4-omitted-iter",
+  "format": "v4",
+  "ids": [
+   "x"
+  ],
+  "password": "correct horse battery",
+  "plaintext": "no iter field",
+  "cipherB64": "eyJ2IjoxLCJhbGciOiJBRVMtMjU2LUdDTSIsImtkZiI6IlBCS0RGMi1TSEEyNTYiLCJzYWx0IjoiQVpLZ1ByWXVudEhReG5ObTIrTytYZz09IiwiaXYiOiJXbndrS3Vrcm5lK2xFZXJ1IiwiY3QiOiJsZFlKMWUyTG1LbElmbXdWN2l3dEpXQnBtcnUwSHowOWJoMWIiLCJ0YWciOiJIMFVxYU83U2paWkZNSzBKc0tJVDBRPT0ifQ=="
+ },
+ {
+  "name": "v4-10k",
+  "format": "v4",
+  "ids": [
+   "x"
+  ],
+  "password": "pw-four",
+  "plaintext": "ten thousand",
+  "cipherB64": "eyJ2IjoxLCJhbGciOiJBRVMtMjU2LUdDTSIsImtkZiI6IlBCS0RGMi1TSEEyNTYiLCJpdGVyIjoxMDAwMCwic2FsdCI6IkFiZWhCbzNOUGJGM2hKb3o5MG5WSlE9PSIsIml2IjoiaS9DV25zTjV6S285eE5MZiIsImN0IjoiZUFKZERXZm81cnRQR3N2ZUpFL1ZIRzh1cWo3YjNaajdZeDQ9IiwidGFnIjoiWXlVSkRiMlBBd0VieFhuVTNoL0dPdz09In0="
+ }
+]

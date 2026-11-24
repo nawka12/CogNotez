@@ -11,15 +11,16 @@ use gpui_kit::TestSupportExt;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-/// Settings > Note width "Wide" (v5's 63rem).
-const NOTE_MAX_W: f32 = 1008.;
-
 pub struct Doc {
     pub note: Note,
     pub title: Entity<InputState>,
     pub body: Entity<EditorState>,
     tag_input: Entity<InputState>,
     adding_tag: bool,
+    /// The lock panel's password field.
+    pub pw: Entity<InputState>,
+    pub unlock_error: String,
+    pub unlocking: bool,
     saved_title: String,
     saved_body: String,
     words: usize,
@@ -43,6 +44,7 @@ impl Doc {
                 .default_value(body_text.clone())
         });
         let tag_input = cx.new(|cx| InputState::new(window, cx).placeholder(t("meta.tagPlaceholder", &[])));
+        let pw = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(t("locked.password", &[])));
         let id = note.id.clone();
         let subs = vec![
             cx.subscribe_in(&title, window, {
@@ -62,6 +64,14 @@ impl Doc {
                 move |ws, _, ev: &InputEvent, _, cx| {
                     if matches!(ev, InputEvent::Change) {
                         ws.schedule_save(&id, cx);
+                    }
+                }
+            }),
+            cx.subscribe_in(&pw, window, {
+                let id = id.clone();
+                move |ws, _, ev: &InputEvent, window, cx| {
+                    if let InputEvent::PressEnter { .. } = ev {
+                        ws.unlock(&id, window, cx);
                     }
                 }
             }),
@@ -106,6 +116,9 @@ impl Doc {
             body,
             tag_input,
             adding_tag: false,
+            pw,
+            unlock_error: String::new(),
+            unlocking: false,
             pending: None,
             failed: false,
             _subs: subs,
@@ -235,11 +248,15 @@ pub fn render(ws: &mut Workspace, i: usize, window: &mut Window, cx: &mut Contex
     if !doc.sealed() {
         stats.push(t("meta.words", &[("n", &words.to_string())]));
         stats.push(t("meta.minutes", &[("n", &reading_minutes(words).to_string())]));
+        if note.locked && !trashed {
+            stats.push(t("meta.unlocked", &[]));
+        }
     } else {
         stats.push(t("meta.locked", &[]));
     }
 
-    let (id_add, id_pin, id_trash) = (id.clone(), id.clone(), id.clone());
+    let (id_add, id_pin, id_trash, id_lock) = (id.clone(), id.clone(), id.clone(), id.clone());
+    let unlocked = note.locked && !doc.sealed();
     let meta = h_flex()
         .flex_wrap()
         .gap_2()
@@ -266,6 +283,26 @@ pub fn render(ws: &mut Workspace, i: usize, window: &mut Window, cx: &mut Contex
         .when(doc.adding_tag, |d| d.child(div().w(px(200.)).child(Input::new(&doc.tag_input).id("tag-input").xsmall())))
         .child(div().child(stats.join(" · ")))
         .child(div().flex_1())
+        .when(!trashed && unlocked, |d| {
+            d.child(
+                Button::new("lock-now")
+                    .small()
+                    .icon(IconName::Lock)
+                    .label(t("meta.lockNow", &[]))
+                    .on_click(cx.listener(move |ws, _, window, cx| ws.lock_now(&id_lock, window, cx))),
+            )
+        })
+        .when(!trashed && !note.locked, |d| {
+            let id = id.clone();
+            d.child(
+                Button::new("lock")
+                    .ghost()
+                    .small()
+                    .icon(IconName::Lock)
+                    .tooltip(t("palette.lockNote", &[]))
+                    .on_click(cx.listener(move |ws, _, window, cx| ws.ask_password(&id, window, cx))),
+            )
+        })
         .when(!trashed, |d| {
             d.child(
                 Button::new("pin")
@@ -293,6 +330,7 @@ pub fn render(ws: &mut Workspace, i: usize, window: &mut Window, cx: &mut Contex
             .child(Icon::new(IconName::Lock).large().text_color(muted))
             .child(div().text_size(px(18.)).font_family(crate::theme::READ_FONT).child(t("locked.title", &[])))
             .child(div().text_color(muted).child(t("locked.body", &[])))
+            .when(!trashed, |d| d.child(crate::locks::unlock_form(ws, i, cx)))
             .into_any_element()
     } else {
         div()
@@ -305,8 +343,12 @@ pub fn render(ws: &mut Workspace, i: usize, window: &mut Window, cx: &mut Contex
                     .appearance(false)
                     .readonly(read_only)
                     .font_family(crate::theme::READ_FONT)
-                    .text_size(px(18.))
+                    .text_size(px(ws.settings.font_px()))
                     .line_height(relative(1.65))
+                    .on_paste({
+                        let (ws, id) = (cx.entity().downgrade(), doc.note.id.clone());
+                        move |item, window, cx| ws.update(cx, |ws, cx| ws.paste_image(&id, item, window, cx)).unwrap_or(false)
+                    })
                     .h_full(),
             )
             .into_any_element()
@@ -316,7 +358,7 @@ pub fn render(ws: &mut Workspace, i: usize, window: &mut Window, cx: &mut Contex
     div().flex_1().min_h_0().flex().justify_center().child(
         v_flex()
             .w_full()
-            .max_w(px(NOTE_MAX_W))
+            .when_some(ws.settings.note_max(), |d, w| d.max_w(px(w)))
             .h_full()
             .px_10()
             .pt_8()
@@ -340,9 +382,7 @@ pub fn render(ws: &mut Workspace, i: usize, window: &mut Window, cx: &mut Contex
 }
 
 impl Workspace {
-    pub(crate) fn open_tag(&mut self, tag: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.filter = cognotez_core::model::ListFilter::Tag(tag.to_string());
-        let _ = window;
-        self.reload(cx);
+    pub(crate) fn open_tag(&mut self, tag: &str, _: &mut Window, cx: &mut Context<Self>) {
+        self.set_filter(cognotez_core::model::ListFilter::Tag(tag.to_string()), cx);
     }
 }

@@ -1,6 +1,10 @@
 //! CogNotez 5, Rust + GPUI. Same data folder and database as the Electron v5 build, so either can open it (not both at once).
+mod data;
 mod i18n;
+mod locks;
 mod note_view;
+mod palette;
+mod settings;
 mod theme;
 mod workspace;
 
@@ -46,7 +50,13 @@ fn open_store(dir: &Path) -> Result<Store> {
 
 fn main() {
     let dir = data_dir();
-    let started = std::fs::create_dir_all(&dir).map_err(Into::into).and_then(|()| claim(&dir)).and_then(|lock| Ok((lock, open_store(&dir)?)));
+    let started = std::fs::create_dir_all(&dir).map_err(Into::into).and_then(|()| claim(&dir)).and_then(|lock| {
+        // A restore picked in Settings is applied before the database is opened.
+        if let Some(e) = cognotez_core::backup::apply_pending_restore(&dir, chrono::Local::now().naive_local()).error {
+            eprintln!("cognotez: restoring the backup failed: {e}");
+        }
+        Ok((lock, open_store(&dir)?))
+    });
     let (_lock, store) = match started {
         Ok(s) => s,
         Err(e) => {
@@ -54,6 +64,9 @@ fn main() {
             std::process::exit(1);
         }
     };
+    if let Err(e) = cognotez_core::backup::auto_if_due(&store, &dir, chrono::Local::now().naive_local()) {
+        eprintln!("cognotez: automatic backup failed: {e:#}");
+    }
     let pref = |key: &str| store.setting_get(key).ok().flatten().and_then(|v| v.as_str().map(String::from));
     i18n::set_lang(&pref("ui.language").unwrap_or_else(|| "system".into()));
     let theme_pref = pref("ui.theme").unwrap_or_else(|| "system".into());
@@ -71,7 +84,7 @@ fn main() {
         };
         gpui_kit::open_window(options, cx, |window, cx| {
             theme::apply(&theme_pref, window, cx);
-            cx.new(|cx| workspace::Workspace::new(store, window, cx))
+            cx.new(|cx| workspace::Workspace::new(store, dir, window, cx))
         })
         .expect("failed to open window");
         cx.activate(true);

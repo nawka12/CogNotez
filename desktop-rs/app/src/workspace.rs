@@ -7,16 +7,16 @@ use cognotez_core::model::{ListFilter, NoteInput, NotePatch, NoteSummary, Tag};
 use cognotez_core::text::{TagRow, merge_tags, tag_rows};
 use gpui_kit::component::WindowExt;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::TestSupportExt;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
-actions!(cognotez, [NewNote, FocusSearch, CloseTab, NextTab, PrevTab, SaveNow]);
+actions!(cognotez, [NewNote, TogglePalette, CloseTab, NextTab, PrevTab, SaveNow, Back]);
 
 pub const MOD: &str = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" };
 const MAX_TABS: usize = 8;
@@ -40,7 +40,8 @@ macro_rules! m {
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new(m!("n"), NewNote, None),
-        KeyBinding::new(m!("k"), FocusSearch, None),
+        KeyBinding::new(m!("k"), TogglePalette, None),
+        KeyBinding::new("escape", Back, Some("Workspace")),
         KeyBinding::new(m!("w"), CloseTab, None),
         KeyBinding::new("ctrl-tab", NextTab, None),
         KeyBinding::new("ctrl-shift-tab", PrevTab, None),
@@ -54,10 +55,13 @@ pub fn now_ms() -> i64 {
 
 pub struct Workspace {
     pub(crate) store: Rc<Store>,
-    focus: FocusHandle,
+    /// The data folder: backups, media.
+    pub(crate) dir: PathBuf,
+    pub(crate) focus: FocusHandle,
     pub(crate) filter: ListFilter,
-    search: Entity<InputState>,
-    all: Vec<NoteSummary>,
+    pub(crate) palette: crate::palette::Palette,
+    pub(crate) settings: crate::settings::Settings,
+    pub(crate) all: Vec<NoteSummary>,
     trash: Vec<NoteSummary>,
     tags: Vec<Tag>,
     tag_rows: Vec<TagRow>,
@@ -74,14 +78,10 @@ pub struct Workspace {
 }
 
 impl Workspace {
-    pub fn new(store: Store, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(t("search.placeholder", &[])));
+    pub fn new(store: Store, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let palette = crate::palette::Palette::new(window, cx);
+        let settings = crate::settings::Settings::new(&store, window, cx);
         let subs = vec![
-            cx.subscribe_in(&search, window, |this, _, ev: &InputEvent, _, cx| {
-                if matches!(ev, InputEvent::Change) {
-                    this.reload(cx);
-                }
-            }),
             // Save whatever is pending when the window loses focus, like v5's blur flush.
             cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {
@@ -98,11 +98,12 @@ impl Workspace {
             weak.update(cx, |this, cx| this.flush_all(cx)).ok();
             true
         });
-        // Relative times ("5 min ago") move on their own.
-        let tick = cx.spawn(async move |this, cx| loop {
+        // Relative times move on their own, and idle keys are swept (v5's 30 s auto-lock check).
+        let tick = cx.spawn_in(window, async move |this, cx| loop {
             cx.background_executor().timer(Duration::from_secs(30)).await;
-            if this.update(cx, |this, cx| {
+            if this.update_in(cx, |this, window, cx| {
                 this.now = now_ms();
+                this.sweep_locks(window, cx);
                 cx.notify();
             })
             .is_err()
@@ -114,9 +115,11 @@ impl Workspace {
         window.focus(&focus, cx);
         let mut this = Self {
             store: Rc::new(store),
+            dir,
             focus,
             filter: ListFilter::All,
-            search,
+            palette,
+            settings,
             all: vec![],
             trash: vec![],
             tags: vec![],
@@ -133,6 +136,13 @@ impl Workspace {
         };
         this.reload(cx);
         this.restore_session(window, cx);
+        // Screenshots in a headless compositor can't press keys: COGNOTEZ_DEBUG_OPEN=palette|settings (debug builds only).
+        #[cfg(debug_assertions)]
+        match std::env::var("COGNOTEZ_DEBUG_OPEN").as_deref() {
+            Ok("palette") => this.toggle_palette(window, cx),
+            Ok("settings") => this.open_settings(cx),
+            _ => {}
+        }
         this
     }
 
@@ -180,22 +190,17 @@ impl Workspace {
 
     /// Re-reads every list from the store. Cheap: one query per list, and the window shows at most a few thousand rows.
     pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
-        let query = self.search.read(cx).value().trim().to_string();
         let store = self.store.clone();
         let result = (|| -> anyhow::Result<()> {
             self.all = store.list(&ListFilter::All)?;
             self.trash = store.list(&ListFilter::Trash)?;
             self.tags = store.tags()?;
             self.tag_rows = tag_rows(self.tags.iter().map(|t| t.name.as_str()), self.all.iter().map(|n| n.tags.as_slice()));
-            self.visible = if !query.is_empty() {
-                store.search(&query)?
-            } else {
-                match &self.filter {
-                    ListFilter::All => self.all.clone(),
-                    ListFilter::Pinned => self.all.iter().filter(|n| n.pinned).cloned().collect(),
-                    ListFilter::Trash => self.trash.clone(),
-                    f @ ListFilter::Tag(_) => store.list(f)?,
-                }
+            self.visible = match &self.filter {
+                ListFilter::All => self.all.clone(),
+                ListFilter::Pinned => self.all.iter().filter(|n| n.pinned).cloned().collect(),
+                ListFilter::Trash => self.trash.clone(),
+                f @ ListFilter::Tag(_) => store.list(f)?,
             };
             Ok(())
         })();
@@ -205,15 +210,16 @@ impl Workspace {
         cx.notify();
     }
 
-    fn set_filter(&mut self, filter: ListFilter, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn set_filter(&mut self, filter: ListFilter, cx: &mut Context<Self>) {
         self.filter = filter;
-        self.search.update(cx, |s, cx| s.set_value("", window, cx));
+        self.settings.open = false;
         self.reload(cx);
     }
 
     // ---------- tabs ----------
 
     pub(crate) fn open(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings.open = false;
         if let Some(i) = self.tabs.iter().position(|d| d.note.id == id) {
             self.current = Some(i);
             cx.notify();
@@ -299,7 +305,7 @@ impl Workspace {
 
     // ---------- note actions ----------
 
-    fn new_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn new_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let tags = match &self.filter {
             ListFilter::Tag(t) => Some(vec![t.clone()]),
             _ => None,
@@ -417,9 +423,7 @@ impl Workspace {
             (ListFilter::Pinned, "filter.pinned", self.all.iter().filter(|n| n.pinned).count()),
             (ListFilter::Trash, "filter.trash", self.trash.len()),
         ];
-        let searching = !self.search.read(cx).value().trim().is_empty();
         let heading = match &self.filter {
-            _ if searching => t("search.placeholder", &[]),
             ListFilter::Tag(tag) => format!("#{tag}"),
             ListFilter::All => t("filter.all.title", &[]),
             ListFilter::Pinned => t("filter.pinned.title", &[]),
@@ -450,6 +454,14 @@ impl Workspace {
                     .child(brand_mark())
                     .child(div().flex_1().text_size(px(16.)).font_weight(FontWeight::MEDIUM).font_family(crate::theme::READ_FONT).child("CogNotez"))
                     .child(
+                        Button::new("open-settings")
+                            .icon(IconName::Settings)
+                            .ghost()
+                            .small()
+                            .tooltip(t("settings.open", &[]))
+                            .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))),
+                    )
+                    .child(
                         Button::new("new-note")
                             .icon(IconName::Plus)
                             .ghost()
@@ -458,10 +470,29 @@ impl Workspace {
                             .on_click(cx.listener(|this, _, window, cx| this.new_note(window, cx))),
                     ),
             )
-            .child(div().px_3().pt_3().pb_2().child(Input::new(&self.search).id("search").prefix(Icon::new(IconName::Search).small().text_color(muted)).small()))
+            .child(
+                h_flex()
+                    .id("search")
+                    .test_support()
+                    .mx_3()
+                    .mt_3()
+                    .mb_2()
+                    .h(px(32.))
+                    .px_2()
+                    .gap_2()
+                    .rounded(px(7.))
+                    .border_1()
+                    .border_color(border)
+                    .bg(cx.theme().background)
+                    .text_color(muted)
+                    .child(Icon::new(IconName::Search).small())
+                    .child(div().flex_1().child(t("search.placeholder", &[])))
+                    .child(div().text_size(px(11.)).child(format!("{MOD} K")))
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_palette(window, cx))),
+            )
             .child(
                 h_flex().px_3().pb_2().gap_1().children(counts.into_iter().map(|(f, key, n)| {
-                    let on = !searching && self.filter == f;
+                    let on = self.filter == f;
                     h_flex()
                         .id(key)
                         .test_support()
@@ -475,7 +506,7 @@ impl Workspace {
                         .when(!on, |d| d.text_color(muted).hover(|d| d.bg(cx.theme().list_hover)))
                         .child(t(key, &[]))
                         .child(div().text_color(muted).child(n.to_string()))
-                        .on_click(cx.listener(move |this, _, window, cx| this.set_filter(f.clone(), window, cx)))
+                        .on_click(cx.listener(move |this, _, _, cx| this.set_filter(f.clone(), cx)))
                 })),
             )
             .child(self.render_tags(active_tag, cx))
@@ -553,7 +584,7 @@ impl Workspace {
                             .child(Icon::new(IconName::Hash).xsmall().text_color(muted))
                             .child(div().flex_1().truncate().child(r.label.clone()))
                             .child(div().text_color(muted).text_size(px(11.5)).child(r.count.to_string()))
-                            .on_click(cx.listener(move |this, _, window, cx| this.set_filter(ListFilter::Tag(path.clone()), window, cx)))
+                            .on_click(cx.listener(move |this, _, _, cx| this.set_filter(ListFilter::Tag(path.clone()), cx)))
                     })),
                 )
             })
@@ -738,19 +769,28 @@ impl Render for Workspace {
         let theme = cx.theme();
         let (paper, fg) = (theme.background, theme.foreground);
         let main = match self.current {
+            _ if self.settings.open => self.render_settings(window, cx).into_any_element(),
             Some(i) if i < self.tabs.len() => crate::note_view::render(self, i, window, cx).into_any_element(),
             _ => self.render_empty(cx).into_any_element(),
         };
+        let palette = self.render_palette(window, cx);
         v_flex()
             .id("workspace")
             .key_context("Workspace")
             .track_focus(&self.focus)
+            .relative()
             .size_full()
             .bg(paper)
             .text_color(fg)
             .text_size(px(13.))
             .on_action(cx.listener(|this, _: &NewNote, window, cx| this.new_note(window, cx)))
-            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| this.search.update(cx, |s, cx| s.focus(window, cx))))
+            .on_action(cx.listener(|this, _: &TogglePalette, window, cx| this.toggle_palette(window, cx)))
+            .on_action(cx.listener(|this, _: &Back, _, cx| {
+                if this.settings.open && !this.palette.open {
+                    this.settings.open = false;
+                    cx.notify();
+                }
+            }))
             .on_action(cx.listener(|this, _: &CloseTab, _, cx| {
                 if let Some(c) = this.current {
                     this.close(c, cx);
@@ -767,5 +807,6 @@ impl Render for Workspace {
                     .child(v_flex().flex_1().min_w_0().h_full().child(self.render_tabs(cx)).child(main)),
             )
             .child(self.render_status(cx))
+            .children(palette)
     }
 }

@@ -1,5 +1,7 @@
 //! Notes, tags, search and settings, ported from desktop-v5/src/main/store/notes.ts. Same SQL, same rules.
-//! Skipped in R1: bulk.ts and locks (no crypto yet), see the `R2` marks.
+//! Locked-note crypto plugs in through `keys` (see `crypto::locks` for the lock/unlock methods).
+use crate::crypto::keycache::KeyCache;
+use crate::crypto::notecrypto::{open_v5, seal_v5};
 use crate::db::{open_db, open_db_memory, tx};
 use crate::guards::{self, DEVICE_RE, REV_RE};
 use crate::hlc::{Hlc, parse_rev};
@@ -256,12 +258,26 @@ fn put_setting(db: &Connection, key: &str, json: &str) -> Result<()> {
     Ok(())
 }
 
+type Clock = Box<dyn Fn() -> i64 + Send>;
+/// Called with the ids whose keys were dropped (idle timeout, lock_all, lock). Must not call back into the Store.
+pub type LocksChanged = Box<dyn Fn(&[String]) + Send>;
+
 pub struct Store {
     pub(crate) db: Connection,
     hlc: RefCell<Hlc>,
-    wall: Box<dyn Fn() -> i64 + Send>,
+    wall: Clock,
     device_id: String,
-    // R2: key cache + openV5/sealV5 live here (v5: createKeyCache, createLocks)
+    /// Note keys; they idle out on `key_clock`, not on `wall` (tests drive `wall` in 1s steps).
+    pub(crate) keys: RefCell<KeyCache>,
+    key_clock: Clock,
+    on_locks_changed: RefCell<Option<LocksChanged>>,
+}
+
+/// Monotonic milliseconds since the first call.
+fn monotonic_clock() -> Clock {
+    static START: LazyLock<std::time::Instant> = LazyLock::new(std::time::Instant::now);
+    LazyLock::force(&START);
+    Box::new(|| START.elapsed().as_millis() as i64)
 }
 
 pub fn system_clock() -> Box<dyn Fn() -> i64 + Send> {
@@ -318,15 +334,53 @@ impl Store {
             }
             Ok(())
         })?;
-        Ok(Store { db, hlc: RefCell::new(hlc), wall, device_id })
+        Ok(Store {
+            db,
+            hlc: RefCell::new(hlc),
+            wall,
+            device_id,
+            keys: RefCell::default(),
+            key_clock: monotonic_clock(),
+            on_locks_changed: RefCell::new(None),
+        })
     }
 
     pub fn device_id(&self) -> &str {
         &self.device_id
     }
 
-    fn rev(&self) -> String {
+    pub(crate) fn rev(&self) -> String {
         self.hlc.borrow_mut().now((self.wall)())
+    }
+
+    /// Replaces the clock the key idle timeout runs on (default: monotonic milliseconds).
+    pub fn set_key_clock(&mut self, clock: Clock) {
+        self.key_clock = clock;
+    }
+
+    /// Registers the listener for keys that were dropped. It also hears about `sweep_locks`, `lock_all` and `lock`.
+    pub fn on_locks_changed(&self, f: impl Fn(&[String]) + Send + 'static) {
+        *self.on_locks_changed.borrow_mut() = Some(Box::new(f));
+    }
+
+    pub(crate) fn key_now(&self) -> i64 {
+        (self.key_clock)()
+    }
+
+    /// Tells the listener (with no borrow held) and hands the ids back.
+    pub(crate) fn announce(&self, ids: Vec<String>) -> Vec<String> {
+        if !ids.is_empty()
+            && let Some(f) = &*self.on_locks_changed.borrow()
+        {
+            f(&ids);
+        }
+        ids
+    }
+
+    /// Drops one note's key and tells the listener.
+    pub(crate) fn lock_ids(&self, ids: &[&str]) -> Vec<String> {
+        let dropped = self.keys.borrow_mut().lock(ids);
+        self.announce(dropped)
     }
 
     pub fn list(&self, filter: &ListFilter) -> Result<Vec<NoteSummary>> {
@@ -379,9 +433,27 @@ impl Store {
             .optional()?
             .ok_or_else(not_found)?;
         if note.locked {
-            // R2: key cache + openV5/sealV5. With a cached key: open `cipher`, set body + unlocked = Some(true).
+            // Plaintext only while the key is held; otherwise the body stays ''.
             note.body = String::new();
             note.unlocked = Some(false);
+            let (cipher, format): (Option<Vec<u8>>, Option<String>) =
+                self.db.query_row("SELECT cipher, cipher_format FROM notes WHERE id = ?", [id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            if let (Some(cipher), Some("v5")) = (cipher, format.as_deref()) {
+                let ids: Vec<&str> = std::iter::once(id).chain(note.conflict_of.as_deref()).collect();
+                let now = self.key_now();
+                let opened = self.keys.borrow_mut().get(id, now).map(|k| open_v5(&cipher, &ids, &k.key));
+                match opened {
+                    Some(Ok(body)) => {
+                        note.body = body;
+                        note.unlocked = Some(true);
+                    }
+                    // The stored cipher no longer matches the key (e.g. a restored backup).
+                    Some(Err(_)) => {
+                        self.lock_ids(&[id]);
+                    }
+                    None => {}
+                }
+            }
         }
         Ok(note)
     }
@@ -423,13 +495,17 @@ impl Store {
         guards::id(&p.id)?;
         guards::note_text(p.title.as_deref(), p.body.as_deref())?;
         tx(&self.db, || {
-            let (locked, has_cipher, conflict_of): (bool, bool, Option<String>) = self
+            let (locked, cipher, conflict_of): (bool, Option<Vec<u8>>, Option<String>) = self
                 .db
-                .query_row("SELECT locked, cipher IS NOT NULL, conflict_of FROM notes WHERE id = ?", [&p.id], |r| {
+                .query_row("SELECT locked, cipher, conflict_of FROM notes WHERE id = ?", [&p.id], |r| {
                     Ok((r.get::<_, i64>(0)? != 0, r.get(1)?, r.get(2)?))
                 })
                 .optional()?
                 .ok_or_else(not_found)?;
+            let now = self.key_now();
+            if locked {
+                self.keys.borrow_mut().get(&p.id, now); // any save counts as activity
+            }
             let mut sets = String::new();
             let mut vals: Vec<Sql> = Vec::new();
             let mut set = |col: &str, v: Sql| {
@@ -439,14 +515,19 @@ impl Store {
             if let Some(t) = &p.title {
                 set("title", Sql::Text(t.clone()));
             }
-            if p.body.is_some() && locked {
-                // R2: key cache + openV5/sealV5. With the cached key: set `cipher` = sealV5(body); without: this error.
-                bail!("note is locked");
+            if let (Some(b), true) = (&p.body, locked) {
+                // Locked notes keep body = '' and store the text encrypted with the cached key.
+                let mut keys = self.keys.borrow_mut();
+                let k = keys.get(&p.id, now).ok_or_else(|| anyhow!("note is locked"))?;
+                set("cipher", Sql::Blob(seal_v5(&p.id, b, &k.key, &k.salt, k.iter)?));
             } else if let Some(b) = &p.body {
                 set("body", Sql::Text(b.clone()));
-            } else if p.clear_conflict && locked && conflict_of.is_some() && has_cipher {
-                // "Keep both" on a locked conflicted copy must re-seal under the copy's own id (R2); needs the key.
-                bail!("note is locked");
+            } else if let (true, true, Some(orig), Some(cipher)) = (p.clear_conflict, locked, &conflict_of, &cipher) {
+                // "Keep both" on a locked conflicted copy: re-seal under the copy's own id before the link is dropped.
+                let mut keys = self.keys.borrow_mut();
+                let k = keys.get(&p.id, now).ok_or_else(|| anyhow!("note is locked"))?;
+                let plain = open_v5(cipher, &[&p.id, orig], &k.key)?;
+                set("cipher", Sql::Blob(seal_v5(&p.id, &plain, &k.key, &k.salt, k.iter)?));
             }
             if let Some(pin) = p.pinned {
                 set("pinned", Sql::Integer(pin as i64));
@@ -494,8 +575,9 @@ impl Store {
             }
             self.db.execute("DELETE FROM notes WHERE id = ?", [id])?; // cascades note_tags, note_media, ai_messages
             gc_tags(&self.db)
-        })
-        // R2: forget the note's cached key here (v5: keys.forget(id))
+        })?;
+        self.keys.borrow_mut().forget(id);
+        Ok(())
     }
 
     /// Counts exclude trashed notes; tags that only trashed notes use are hidden.
