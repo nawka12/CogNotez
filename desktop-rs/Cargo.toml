@@ -1,0 +1,13 @@
+[workspace]
+members = ["core", "app"]
+resolver = "3"
+
+[workspace.package]
+version = "5.0.0-alpha.1"
+edition = "2024"
+authors = ["Kayfa Haarukku"]
+license = "MIT"
+
+# GPUI is slow unoptimized; optimize dependencies, keep our crates fast to build.
+[profile.dev.package."*"]
+opt-level = 2
