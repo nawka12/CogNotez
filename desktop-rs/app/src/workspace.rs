@@ -57,6 +57,10 @@ pub struct Workspace {
     pub(crate) store: Rc<Store>,
     /// The data folder: backups, media.
     pub(crate) dir: PathBuf,
+    /// Where v4 data is read from; tests point it at a scratch folder.
+    pub(crate) v4_dir: Option<PathBuf>,
+    /// Keyring for v4 imports; None means the platform's. Tests set a mock.
+    pub(crate) secrets: Option<cognotez_core::secrets::Secrets>,
     pub(crate) focus: FocusHandle,
     pub(crate) filter: ListFilter,
     pub(crate) palette: crate::palette::Palette,
@@ -116,6 +120,8 @@ impl Workspace {
         let mut this = Self {
             store: Rc::new(store),
             dir,
+            v4_dir: cognotez_core::import::v4_local::default_v4_dir(),
+            secrets: None,
             focus,
             filter: ListFilter::All,
             palette,

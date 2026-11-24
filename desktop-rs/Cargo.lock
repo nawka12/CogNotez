@@ -1089,6 +1089,7 @@ dependencies = [
  "cognotez-core",
  "dirs 6.0.0",
  "gpui-kit",
+ "keyring-core",
  "serde_json",
 ]
 

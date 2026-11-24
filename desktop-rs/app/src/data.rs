@@ -7,7 +7,7 @@ use cognotez_core::backup;
 use cognotez_core::export::{default_file_name, export_all_markdown, export_note_to};
 use cognotez_core::import::files::import_markdown_files;
 use cognotez_core::import::v4::V4Result;
-use cognotez_core::import::v4_local::{default_v4_dir, read_v4_local_storage};
+use cognotez_core::import::v4_local::read_v4_local_storage;
 use cognotez_core::import::v4sync::PassphraseError;
 use cognotez_core::import::ImporterDeps;
 use cognotez_core::media::Media;
@@ -193,10 +193,18 @@ impl Workspace {
     fn run_v4(&mut self, window: &mut Window, cx: &mut Context<Self>, run: impl FnOnce(&ImporterDeps, i64) -> anyhow::Result<V4Result>) -> anyhow::Result<()> {
         let media = self.media()?;
         // An empty path would read v4 files relative to the working folder.
-        let v4_dir = default_v4_dir().ok_or_else(|| anyhow::anyhow!("no home folder"))?;
-        let secrets = Secrets::system();
+        let v4_dir = self.v4_dir.clone().ok_or_else(|| anyhow::anyhow!("no home folder"))?;
+        // Secrets::system() registers the platform keyring, so it is only built when no test has set one.
+        let system;
+        let secrets = match &self.secrets {
+            Some(s) => s,
+            None => {
+                system = Secrets::system();
+                &system
+            }
+        };
         let read = || read_v4_local_storage(&v4_dir);
-        let deps = ImporterDeps { store: &self.store, secrets: &secrets, media: &media, v4_dir: &v4_dir, read_local_storage: &read };
+        let deps = ImporterDeps { store: &self.store, secrets, media: &media, v4_dir: &v4_dir, read_local_storage: &read };
         let stats = run(&deps, now_ms())?.stats;
         self.reload(cx);
         let mut rows = vec![

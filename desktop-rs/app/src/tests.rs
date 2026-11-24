@@ -309,3 +309,157 @@ fn pasting_an_image_stores_it_and_links_it(cx: &mut TestAppContext) {
     assert_eq!(std::fs::read(dir.join("media").join(hash)).unwrap(), png);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// Every `.md` file under `dir`, recursively.
+fn md_files(dir: &std::path::Path) -> Vec<PathBuf> {
+    let mut out = vec![];
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            out.extend(md_files(&p));
+        } else if p.extension().is_some_and(|x| x == "md") {
+            out.push(p);
+        }
+    }
+    out
+}
+
+fn fixture(name: &str) -> PathBuf {
+    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../desktop-v5/tests/fixtures/")).join(name)
+}
+
+/// Keeps imports off the real keyring: a mock store, same as core's tests use.
+fn mock_secrets() -> cognotez_core::secrets::Secrets {
+    cognotez_core::secrets::Secrets::with_store(keyring_core::mock::Store::new().unwrap(), "mock")
+}
+
+fn titles(cx: &mut TestAppContext, ws: &Entity<Workspace>) -> Vec<String> {
+    let mut t: Vec<String> = ws.read_with(cx, |ws, _| ws.store.list(&ListFilter::All).unwrap().into_iter().map(|n| n.title).collect());
+    t.sort();
+    t
+}
+
+#[gpui_kit::test]
+fn restore_brings_back_the_backup_after_restart(cx: &mut TestAppContext) {
+    let dir = scratch();
+    std::fs::create_dir_all(&dir).unwrap();
+    let s = Store::open(&dir.join("cognotez.db"), None).unwrap();
+    let id = note(&s, "Alpha", "before", &[]);
+    let (win, ws) = open_in(cx, s, dir.clone());
+    ui(cx, win, |w, cx| w.click("open-settings", cx));
+    ui(cx, win, |w, cx| w.scroll("settings", ScrollDelta::Pixels(point(px(0.), px(-3000.))), cx));
+    ui(cx, win, |w, cx| w.click("backup-now", cx));
+    ui(cx, win, |w, cx| {
+        w.click(("row", 0usize), cx);
+        w.click("note-body", cx);
+        w.input(" after", cx);
+    });
+    settle(cx);
+    assert_eq!(ws.read_with(cx, |ws, _| ws.store.get(&id).unwrap().body), "before after");
+
+    let mut restart = cx.expect_restart();
+    ui(cx, win, |w, cx| w.click("open-settings", cx));
+    ui(cx, win, |w, cx| w.scroll("settings", ScrollDelta::Pixels(point(px(0.), px(-3000.))), cx));
+    ui(cx, win, |w, cx| w.click(("backup-restore", 0usize), cx));
+    ui(cx, win, |w, cx| w.click("ok", cx));
+    cx.run_until_parked();
+    assert!(matches!(restart.try_recv(), Ok(Some(_))), "restore asks the app to restart");
+    assert!(dir.join("restore-pending.json").exists());
+
+    // The next start: the window goes, then main applies the marker before opening the database.
+    ui(cx, win, |w, _| w.remove_window());
+    cx.run_until_parked();
+    let outcome = cognotez_core::backup::apply_pending_restore(&dir, chrono::Local::now().naive_local());
+    assert!(outcome.restored && outcome.error.is_none(), "{:?}", outcome.error);
+    let restored = Store::open(&dir.join("cognotez.db"), None).unwrap();
+    assert_eq!(restored.get(&id).unwrap().body, "before");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[gpui_kit::test]
+fn export_all_writes_markdown_files(cx: &mut TestAppContext) {
+    let s = store();
+    note(&s, "Alpha", "apples", &[]);
+    note(&s, "Beta", "bananas", &[]);
+    let (win, _) = open(cx, s);
+    let out = scratch();
+    std::fs::create_dir_all(&out).unwrap();
+    ui(cx, win, |w, cx| w.click("open-settings", cx));
+    ui(cx, win, |w, cx| w.scroll("settings", ScrollDelta::Pixels(point(px(0.), px(-3000.))), cx));
+    ui(cx, win, |w, cx| w.click("export-all", cx));
+    cx.run_until_parked();
+    let chosen = out.clone();
+    cx.simulate_path_prompt_response(move |_| Some(vec![chosen]));
+    cx.run_until_parked();
+    assert_eq!(md_files(&out).len(), 2, "one .md per note");
+    std::fs::remove_dir_all(&out).ok();
+}
+
+#[gpui_kit::test]
+fn import_markdown_files_adds_notes(cx: &mut TestAppContext) {
+    let (win, ws) = open(cx, store());
+    let src = scratch();
+    std::fs::create_dir_all(&src).unwrap();
+    let (a, b) = (src.join("Alpha.md"), src.join("Beta.md"));
+    std::fs::write(&a, "# Alpha\n\napples").unwrap();
+    std::fs::write(&b, "# Beta\n\nbananas").unwrap();
+    ui(cx, win, |w, cx| w.click("open-settings", cx));
+    ui(cx, win, |w, cx| w.scroll("settings", ScrollDelta::Pixels(point(px(0.), px(-3000.))), cx));
+    ui(cx, win, |w, cx| w.click("import-files", cx));
+    cx.run_until_parked();
+    cx.simulate_path_prompt_response(move |_| Some(vec![a, b]));
+    cx.run_until_parked();
+    let got = titles(cx, &ws);
+    assert_eq!(got.len(), 2, "{got:?}");
+    assert!(got.iter().any(|t| t.contains("Alpha")) && got.iter().any(|t| t.contains("Beta")), "{got:?}");
+    std::fs::remove_dir_all(&src).ok();
+}
+
+#[gpui_kit::test]
+fn import_from_v4_shows_a_summary(cx: &mut TestAppContext) {
+    let (win, ws) = open(cx, store());
+    let v4 = scratch();
+    std::fs::create_dir_all(&v4).unwrap();
+    std::fs::copy(fixture("v4-sync-plain.json"), v4.join("cognotez_data.json")).unwrap();
+    ws.update(cx, |ws, _| {
+        ws.v4_dir = Some(v4.clone());
+        ws.secrets = Some(mock_secrets());
+    });
+    ui(cx, win, |w, cx| w.click("open-settings", cx));
+    ui(cx, win, |w, cx| w.scroll("settings", ScrollDelta::Pixels(point(px(0.), px(-3000.))), cx));
+    ui(cx, win, |w, cx| w.click("import-v4", cx));
+    cx.run_until_parked();
+    assert_eq!(titles(cx, &ws).len(), 2);
+    ui(cx, win, |w, _| assert!(w.try_find("ok").is_some(), "the summary dialog is open"));
+    std::fs::remove_dir_all(&v4).ok();
+}
+
+#[gpui_kit::test]
+fn import_encrypted_file_asks_for_the_passphrase(cx: &mut TestAppContext) {
+    let (win, ws) = open(cx, store());
+    ws.update(cx, |ws, _| {
+        ws.v4_dir = Some(scratch());
+        ws.secrets = Some(mock_secrets());
+    });
+    ui(cx, win, |w, cx| w.click("open-settings", cx));
+    ui(cx, win, |w, cx| w.scroll("settings", ScrollDelta::Pixels(point(px(0.), px(-3000.))), cx));
+    ui(cx, win, |w, cx| w.click("import-file", cx));
+    cx.run_until_parked();
+    cx.simulate_path_prompt_response(move |_| Some(vec![fixture("v4-sync-encrypted.json")]));
+    cx.run_until_parked();
+    ui(cx, win, |w, cx| {
+        assert!(w.try_find("import-passphrase").is_some(), "an encrypted file asks for its passphrase");
+        w.click("import-passphrase", cx);
+        w.input("wrong passphrase", cx);
+        w.click("ok", cx);
+    });
+    cx.run_until_parked();
+    ui(cx, win, |w, cx| {
+        assert!(w.try_find("import-passphrase").is_some(), "a wrong passphrase asks again");
+        w.click("import-passphrase", cx);
+        w.input("correct horse battery", cx);
+        w.click("ok", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(titles(cx, &ws).len(), 2, "the right passphrase imports the notes");
+}
