@@ -1,5 +1,6 @@
 //! v5's Ctrl+K palette: notes (recent ones, or search hits with v5's `tag:` / `is:` / `before:` syntax) plus actions.
 //! Built on gpui-component's Command; notes come from the search index, so only actions are filtered here.
+use crate::ai::EditKind;
 use crate::i18n::t;
 use crate::workspace::Workspace;
 use cognotez_core::model::{ExportFormat, ListFilter, NoteSummary};
@@ -35,6 +36,21 @@ pub enum Cmd {
     BackupNow,
     ImportV4,
     ImportFile,
+    Companion,
+    /// Steps into the model list instead of running.
+    SwitchModel,
+    Model(String),
+    Edit(EditKind),
+    Summarize,
+    SuggestTags,
+    ClearHistory(String),
+}
+
+/// A list that replaces the normal results.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sub {
+    Templates,
+    Models,
 }
 
 struct Item {
@@ -50,7 +66,7 @@ pub struct Palette {
     pub open: bool,
     query: String,
     hits: Vec<NoteSummary>,
-    in_templates: bool,
+    sub: Option<Sub>,
     custom: Vec<Template>,
     /// `rows[section][row]`, matching the groups last rendered, for on_confirm.
     rows: Vec<Vec<Cmd>>,
@@ -64,7 +80,7 @@ impl Palette {
             open: false,
             query: String::new(),
             hits: vec![],
-            in_templates: false,
+            sub: None,
             custom: vec![],
             rows: vec![],
             restore: None,
@@ -84,7 +100,7 @@ impl Workspace {
             return self.close_palette(window, cx);
         }
         self.palette.open = true;
-        self.palette.in_templates = false;
+        self.palette.sub = None;
         self.palette.restore = window.focused(cx);
         self.palette.state.update(cx, |s, cx| s.set_query("", window, cx));
         self.palette_query(String::new(), cx);
@@ -124,7 +140,17 @@ impl Workspace {
     fn palette_items(&self) -> Vec<Item> {
         let words: Vec<String> = self.palette.query.to_lowercase().split_whitespace().map(String::from).collect();
         let item = |group: &str, label: String, cmd: Cmd| Item { group: t(group, &[]), label, hint: String::new(), checked: false, cmd };
-        if self.palette.in_templates {
+        if self.palette.sub == Some(Sub::Models) {
+            let current = &self.ai.cfg.model;
+            return self
+                .ai
+                .models
+                .iter()
+                .map(|m| Item { hint: if m == current { t("palette.current", &[]) } else { String::new() }, ..item("palette.models", m.clone(), Cmd::Model(m.clone())) })
+                .filter(|it| matches(it, &words))
+                .collect();
+        }
+        if self.palette.sub == Some(Sub::Templates) {
             let builtins = templates::builtins();
             let mine = self.palette.custom.iter().map(|tpl| (tpl, false));
             let all = mine.chain(builtins.iter().map(|tpl| (tpl, true)));
@@ -171,6 +197,20 @@ impl Workspace {
                 actions.push(act("palette.removeLock", Cmd::RemoveLock(id)));
             }
         }
+        let comp = |label: &str, cmd: Cmd| item("palette.companion", t(label, &[]), cmd);
+        actions.push(comp(if self.ai.open { "palette.hideCompanion" } else { "palette.showCompanion" }, Cmd::Companion));
+        actions.push(comp("palette.switchModel", Cmd::SwitchModel));
+        if let Some(d) = doc.filter(|_| self.ai_ready()) {
+            actions.extend([
+                comp("palette.rewrite", Cmd::Edit(EditKind::Rewrite)),
+                comp("palette.fix", Cmd::Edit(EditKind::Fix)),
+                comp("palette.translate", Cmd::Edit(EditKind::Translate)),
+                comp("palette.continue", Cmd::Edit(EditKind::Continue)),
+                comp("palette.summarize", Cmd::Summarize),
+                comp("palette.suggestTags", Cmd::SuggestTags),
+                comp("palette.clearHistory", Cmd::ClearHistory(d.note.id.clone())),
+            ]);
+        }
         let theme = self.setting_str("ui.theme").unwrap_or_else(|| "system".into());
         actions.extend(THEMES.iter().map(|th| Item {
             checked: theme == *th,
@@ -182,8 +222,11 @@ impl Workspace {
         notes.chain(actions.into_iter().filter(|it| matches(it, &words))).collect()
     }
 
-    fn run_cmd(&mut self, cmd: Cmd, window: &mut Window, cx: &mut Context<Self>) {
-        if let Cmd::Templates = cmd {
+    /// Replaces the results with the template or model list.
+    fn enter_sub(&mut self, sub: Sub, window: &mut Window, cx: &mut Context<Self>) {
+        if sub == Sub::Models {
+            self.refresh_models(window, cx);
+        } else {
             let s = &self.store;
             let get = |k: &str| s.setting_get(k).ok().flatten();
             let (custom, seeded) = templates::seed_custom(get("templates.custom").as_ref(), get("import.v4_templates").as_ref());
@@ -191,17 +234,37 @@ impl Workspace {
                 let _ = s.setting_set("templates.custom", &serde_json::json!(custom));
             }
             self.palette.custom = custom;
-            self.palette.in_templates = true;
-            self.palette.state.update(cx, |s, cx| s.set_query("", window, cx));
-            self.palette_query(String::new(), cx);
-            return;
+        }
+        self.palette.sub = Some(sub);
+        self.palette.state.update(cx, |s, cx| s.set_query("", window, cx));
+        self.palette_query(String::new(), cx);
+    }
+
+    /// The Companion's model pill: the palette, already on the model list.
+    pub(crate) fn open_model_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.palette.open {
+            self.toggle_palette(window, cx);
+        }
+        self.enter_sub(Sub::Models, window, cx);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn palette_labels(&self) -> Vec<String> {
+        self.palette_items().into_iter().map(|i| i.label).collect()
+    }
+
+    fn run_cmd(&mut self, cmd: Cmd, window: &mut Window, cx: &mut Context<Self>) {
+        match cmd {
+            Cmd::Templates => return self.enter_sub(Sub::Templates, window, cx),
+            Cmd::SwitchModel => return self.enter_sub(Sub::Models, window, cx),
+            _ => {}
         }
         self.close_palette(window, cx);
         match cmd {
             Cmd::Open(id) => self.open(&id, window, cx),
             Cmd::New => self.new_note(window, cx),
             Cmd::Filter(f) => self.set_filter(f, cx),
-            Cmd::Settings => self.open_settings(cx),
+            Cmd::Settings => self.open_settings(window, cx),
             Cmd::FromTemplate(tpl, builtin) => self.new_from_template(&tpl, builtin, window, cx),
             Cmd::Pin(id) => self.toggle_pin(&id, cx),
             Cmd::Trash(id) => self.trash(&id, false, window, cx),
@@ -215,7 +278,13 @@ impl Workspace {
             Cmd::BackupNow => self.back_up_now(window, cx),
             Cmd::ImportV4 => self.import_v4(window, cx),
             Cmd::ImportFile => self.import_file(window, cx),
-            Cmd::Templates => unreachable!(),
+            Cmd::Companion => self.toggle_companion(window, cx),
+            Cmd::Model(id) => self.set_model(&id, window, cx),
+            Cmd::Edit(kind) => self.ask_edit(kind, window, cx),
+            Cmd::Summarize => self.run_quick(cognotez_core::ai::TaskKind::Summarize, window, cx),
+            Cmd::SuggestTags => self.suggest_tags(window, cx),
+            Cmd::ClearHistory(id) => self.ask_clear_history(Some(id), window, cx),
+            Cmd::Templates | Cmd::SwitchModel => unreachable!(),
         }
     }
 
@@ -224,6 +293,7 @@ impl Workspace {
             return None;
         }
         let muted = cx.theme().muted_foreground;
+        let models = self.palette.sub == Some(Sub::Models);
         let mut groups: Vec<(String, Vec<Item>)> = vec![];
         for it in self.palette_items() {
             match groups.last_mut() {
@@ -237,8 +307,12 @@ impl Workspace {
         let mut command = Command::new(&self.palette.state)
             .filterable(false)
             .max_h(px(420.))
-            .placeholder(t(if self.palette.in_templates { "templates.pick" } else { "palette.placeholder" }, &[]))
-            .empty(move |_, _, _| div().py_6().w_full().text_center().text_color(muted).child(t("palette.empty", &[])))
+            .placeholder(match self.palette.sub {
+                Some(Sub::Templates) => t("templates.pick", &[]),
+                Some(Sub::Models) => t("palette.pickModel", &[]),
+                None => t("palette.placeholder", &[]),
+            })
+            .empty(move |_, _, _| div().py_6().w_full().text_center().text_color(muted).child(t(if models { "palette.noModels" } else { "palette.empty" }, &[])))
             .on_query(move |q, _, cx| {
                 let q = q.to_string();
                 ws1.update(cx, |this, cx| this.palette_query(q, cx)).ok();

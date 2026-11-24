@@ -1,10 +1,14 @@
 //! CogNotez 5, Rust + GPUI. Same data folder and database as the Electron v5 build, so either can open it (not both at once).
+mod ai;
+mod ai_edit;
+mod companion;
 mod data;
 mod i18n;
 mod locks;
 mod note_view;
 mod palette;
 mod settings;
+mod settings_ai;
 mod theme;
 mod workspace;
 

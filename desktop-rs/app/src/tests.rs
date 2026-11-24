@@ -463,3 +463,284 @@ fn import_encrypted_file_asks_for_the_passphrase(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(titles(cx, &ws).len(), 2, "the right passphrase imports the notes");
 }
+
+// ---- Companion (AI) -------------------------------------------------------------------------
+// A fake model server on 127.0.0.1 (core's, behind its `test-support` feature) and the mock keyring: no real network.
+
+use cognotez_core::ai::fake::Fake;
+use cognotez_core::ai::{self, AiConfigPatch, Provider, TaskKind};
+
+/// Points the store's AI config at the fake server (Ollama's API, so nothing else on this machine is ever asked).
+fn use_fake(s: &Store, fake: &Fake) {
+    let base = format!("http://127.0.0.1:{}", fake.port);
+    ai::set_config(s, AiConfigPatch { base_url: Some(base), model: Some("fake".into()), ..Default::default() }).unwrap();
+}
+
+/// A window on `s` with the mock keyring.
+fn open_ai(cx: &mut TestAppContext, s: Store) -> (AnyWindowHandle, Entity<Workspace>) {
+    let (win, ws) = open(cx, s);
+    ws.update(cx, |ws, _| ws.secrets = Some(mock_secrets()));
+    (win, ws)
+}
+
+/// The model runs on a real thread and a real socket: spin the executor until `done`.
+fn wait(cx: &mut TestAppContext, what: &str, mut done: impl FnMut(&mut TestAppContext) -> bool) {
+    for _ in 0..500 {
+        cx.executor().advance_clock(Duration::from_millis(30)); // the poll timer
+        cx.run_until_parked();
+        if done(cx) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("timed out waiting for {what}");
+}
+
+fn thread_of(cx: &mut TestAppContext, ws: &Entity<Workspace>, id: &str) -> Vec<(String, String)> {
+    let id = id.to_string();
+    ws.read_with(cx, |ws, _| ai::thread(&ws.store, Some(&id)).unwrap().into_iter().map(|m| (format!("{:?}", m.role), m.content)).collect())
+}
+
+fn body(cx: &mut TestAppContext, ws: &Entity<Workspace>) -> String {
+    ws.read_with(cx, |ws, cx| ws.tabs[0].body.read(cx).value().to_string())
+}
+
+/// The cursor in the note body, as after a click there.
+fn focus_body(cx: &mut TestAppContext, win: AnyWindowHandle, ws: &Entity<Workspace>) {
+    cx.update_window(win, |_, window, cx| ws.update(cx, |ws, cx| ws.tabs[0].body.update(cx, |s, cx| s.focus(window, cx)))).unwrap();
+}
+
+fn select(cx: &mut TestAppContext, ws: &Entity<Workspace>, range: std::ops::Range<usize>) {
+    ws.update(cx, |ws, cx| ws.tabs[0].body.update(cx, |s, cx| s.set_selected_range(range, cx)));
+}
+
+/// Runs a palette action by typing part of its name.
+fn palette(cx: &mut TestAppContext, win: AnyWindowHandle, query: &str) {
+    ui(cx, win, |w, cx| {
+        w.press("ctrl-k", cx);
+        w.input(query, cx);
+    });
+    cx.run_until_parked();
+    ui(cx, win, |w, cx| w.press("enter", cx));
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn companion_chat_streams_a_reply_and_stores_it(cx: &mut TestAppContext) {
+    let fake = Fake::start();
+    let s = store();
+    use_fake(&s, &fake);
+    let id = note(&s, "Alpha", "apples", &[]);
+    let (win, ws) = open_ai(cx, s);
+    ui(cx, win, |w, cx| {
+        w.click(("row", 0usize), cx);
+        w.click("companion-toggle", cx);
+    });
+    ui(cx, win, |w, cx| {
+        w.click("ai-input", cx);
+        w.input("hello there", cx);
+    });
+    ui(cx, win, |w, cx| w.click("ai-send", cx));
+    // The reply streams in chunks, 50 ms apart: the live text shows before the exchange is stored.
+    wait(cx, "the first chunk", |cx| ws.read_with(cx, |ws, _| ws.ai.chat.as_ref().is_some_and(|c| c.running && !c.text.is_empty())));
+    wait(cx, "the stored reply", |cx| ws.read_with(cx, |ws, _| ws.ai.chat.is_none() && ws.ai.thread.len() == 2));
+    let want = [("User".to_string(), "hello there".to_string()), ("Assistant".to_string(), "Echo: hello there".to_string())];
+    assert_eq!(thread_of(cx, &ws, &id), want);
+    ui(cx, win, |w, _| assert_eq!(w.find(("ai-reply", 1usize)).label(), Some("Echo: hello there")));
+    assert!(ws.read_with(cx, |ws, cx| ws.ai.input.read(cx).value().is_empty()), "the box is cleared on send");
+    assert_eq!(ws.read_with(cx, |ws, _| ws.store.setting_get("ui.companion").unwrap()), Some(serde_json::json!(true)));
+}
+
+#[gpui_kit::test]
+fn stop_cancels_the_request_and_stores_nothing(cx: &mut TestAppContext) {
+    let fake = Fake::start();
+    let s = store();
+    use_fake(&s, &fake);
+    let id = note(&s, "Alpha", "apples", &[]);
+    let (win, ws) = open_ai(cx, s);
+    ui(cx, win, |w, cx| {
+        w.click(("row", 0usize), cx);
+        w.click("companion-toggle", cx);
+    });
+    ui(cx, win, |w, cx| {
+        w.click("ai-input", cx);
+        w.input("SLOW please", cx); // the fake streams ticks for half a minute
+    });
+    ui(cx, win, |w, cx| w.click("ai-send", cx));
+    wait(cx, "the first chunk", |cx| ws.read_with(cx, |ws, _| ws.ai.chat.as_ref().is_some_and(|c| !c.text.is_empty())));
+    ui(cx, win, |w, cx| w.click("ai-stop", cx));
+    assert!(ws.read_with(cx, |ws, _| ws.ai.chat.as_ref().is_some_and(|c| !c.running)), "the panel stops at once");
+    // The request itself ends as cancelled: its last message arrives and clears the run.
+    wait(cx, "the run to end", |cx| ws.read_with(cx, |ws, _| ws.ai.chat.as_ref().is_some_and(|c| c.run.is_none())));
+    let (text, error) = ws.read_with(cx, |ws, _| ws.ai.chat.as_ref().map(|c| (c.text.clone(), c.error.clone())).unwrap());
+    assert!(text.starts_with("tick0"), "{text:?}");
+    assert_eq!(error, None, "a stop is not an error");
+    assert!(thread_of(cx, &ws, &id).is_empty(), "a stopped answer is not stored");
+}
+
+#[gpui_kit::test]
+fn ai_edit_is_reviewed_then_accepted_or_discarded(cx: &mut TestAppContext) {
+    let fake = Fake::start();
+    let s = store();
+    use_fake(&s, &fake);
+    let id = note(&s, "Alpha", "teh cat sat", &[]);
+    let (win, ws) = open_ai(cx, s);
+    ui(cx, win, |w, cx| w.click(("row", 0usize), cx));
+    select(cx, &ws, 0..11);
+    // Rewrite asks how first.
+    palette(cx, win, "rewrite selection");
+    ui(cx, win, |w, cx| {
+        assert!(w.try_find("ai-prompt-input").is_some(), "rewrite asks for an instruction");
+        w.click("ai-prompt-ok", cx);
+    });
+    wait(cx, "the proposal", |cx| ws.read_with(cx, |ws, _| ws.ai.edit.as_ref().is_some_and(|e| e.phase == crate::ai::Phase::Review)));
+    assert_eq!(body(cx, &ws), "teh cat sat", "nothing changes before accept");
+    ui(cx, win, |w, _| assert_eq!(w.find("ai-proposal").label(), Some("TEH cat sat (edited)")));
+    ui(cx, win, |w, cx| w.press("ctrl-enter", cx));
+    assert_eq!(body(cx, &ws), "TEH cat sat (edited)");
+    settle(cx);
+    assert_eq!(ws.read_with(cx, |ws, _| ws.store.get(&id).unwrap().body), "TEH cat sat (edited)", "the accepted text is saved");
+
+    // A second run, discarded: the note stays as it was.
+    focus_body(cx, win, &ws); // keys must work with the cursor in the editor
+    select(cx, &ws, 0..3);
+    palette(cx, win, "fix spelling");
+    wait(cx, "the proposal", |cx| ws.read_with(cx, |ws, _| ws.ai.edit.as_ref().is_some_and(|e| e.phase == crate::ai::Phase::Review)));
+    ui(cx, win, |w, cx| w.press("escape", cx));
+    assert!(ws.read_with(cx, |ws, _| ws.ai.edit.is_none()));
+    assert_eq!(body(cx, &ws), "TEH cat sat (edited)");
+
+    // Text that changed while the model worked is never overwritten.
+    select(cx, &ws, 0..3);
+    palette(cx, win, "fix spelling");
+    select(cx, &ws, 0..0);
+    ui(cx, win, |w, cx| w.input("x", cx));
+    assert!(body(cx, &ws).starts_with("xTEH"));
+    wait(cx, "the edit to end", |cx| ws.read_with(cx, |ws, _| ws.ai.edit.as_ref().is_none_or(|e| e.phase == crate::ai::Phase::Review)));
+    ws.read_with(cx, |ws, _| assert!(ws.ai.edit.is_none(), "an answer for text that moved is dropped"));
+}
+
+#[gpui_kit::test]
+fn tag_suggestions_are_picked_then_added(cx: &mut TestAppContext) {
+    let fake = Fake::start();
+    let s = store();
+    use_fake(&s, &fake);
+    let id = note(&s, "Alpha", "apples and pears", &["fruit"]);
+    let (win, ws) = open_ai(cx, s);
+    ui(cx, win, |w, cx| {
+        w.click(("row", 0usize), cx);
+        w.click("companion-toggle", cx);
+    });
+    ui(cx, win, |w, cx| w.click("ai-tags", cx));
+    wait(cx, "the tag picker", |cx| {
+        let mut shown = false;
+        ui(cx, win, |w, _| shown = w.try_find("ai-tags-add").is_some());
+        shown
+    });
+    ui(cx, win, |w, cx| w.click(("ai-tag", 1usize), cx)); // drop "test"
+    ui(cx, win, |w, cx| w.click("ai-tags-add", cx));
+    cx.run_until_parked();
+    assert_eq!(ws.read_with(cx, |ws, _| ws.store.get(&id).unwrap().tags), ["fake", "fruit"]);
+}
+
+#[gpui_kit::test]
+fn settings_ai_saves_the_config_and_tests_the_connection(cx: &mut TestAppContext) {
+    let fake = Fake::start();
+    let s = store();
+    use_fake(&s, &fake); // Ollama, pointed at the fake: no other server is ever asked
+    let (win, ws) = open_ai(cx, s);
+    ui(cx, win, |w, cx| w.click("open-settings", cx));
+    ui(cx, win, |w, cx| w.scroll("settings", ScrollDelta::Pixels(point(px(0.), px(-300.))), cx));
+    // Custom keeps the address; the fake's OpenAI-style API lives under /v1.
+    ui(cx, win, |w, cx| w.click(("ai-provider", 4usize), cx));
+    cx.run_until_parked();
+    ui(cx, win, |w, cx| {
+        w.click("ai-base-url", cx);
+        w.press("ctrl-a", cx);
+        w.input(&format!("http://127.0.0.1:{}/v1", fake.port), cx);
+        w.press("enter", cx);
+    });
+    wait(cx, "the model list", |cx| ws.read_with(cx, |ws, _| ws.ai.models == ["fake", "fake-large"]));
+    ui(cx, win, |w, cx| w.click(("ai-model-pick", 0usize), cx));
+    ui(cx, win, |w, cx| w.click("ai-test", cx));
+    wait(cx, "the test result", |cx| ws.read_with(cx, |ws, _| ws.ai.form.result.is_some()));
+    ui(cx, win, |w, _| assert_eq!(w.find("ai-test-result").label(), Some("Connected. fake is ready, running on this computer.")));
+    let cfg = ws.read_with(cx, |ws, _| ai::get_config(&ws.store).unwrap());
+    assert_eq!((cfg.provider, cfg.base_url, cfg.model), (Provider::Custom, format!("http://127.0.0.1:{}/v1", fake.port), "fake".to_string()));
+
+    // The key goes to the keyring and is only ever shown as "saved".
+    ui(cx, win, |w, cx| {
+        w.click("ai-key", cx);
+        w.input("sk-secret", cx);
+        w.press("enter", cx);
+    });
+    ui(cx, win, |w, _| assert!(w.try_find("ai-key-saved").is_some() && w.try_find("ai-key").is_none()));
+    assert_eq!(ws.update(cx, |ws, _| ws.secrets().get(cognotez_core::model::SecretName::AiApiKey).unwrap()).as_deref(), Some("sk-secret"));
+    ui(cx, win, |w, cx| w.click("ai-key-remove", cx));
+    assert_eq!(ws.update(cx, |ws, _| ws.secrets().get(cognotez_core::model::SecretName::AiApiKey).unwrap()), None);
+}
+
+#[gpui_kit::test]
+fn locked_notes_get_no_ai(cx: &mut TestAppContext) {
+    let fake = Fake::start();
+    let s = store();
+    use_fake(&s, &fake);
+    let id = note(&s, "Secret", "hidden words", &[]);
+    let (win, ws) = open_ai(cx, s);
+    ui(cx, win, |w, cx| {
+        w.click(("row", 0usize), cx);
+        w.click("lock", cx);
+    });
+    cx.run_until_parked();
+    ui(cx, win, |w, cx| {
+        w.input("password-22", cx);
+        w.click("pw-confirm", cx);
+        w.input("password-22", cx);
+        w.press("enter", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(ws.read_with(cx, |ws, _| ws.store.get(&id).unwrap().unlocked), Some(true), "locked, key held");
+    let labels = ws.read_with(cx, |ws, _| ws.palette_labels());
+    assert!(!labels.iter().any(|l| l.contains("Summarize") || l.contains("Rewrite") || l.contains("Suggest tags")), "{labels:?}");
+    assert!(labels.iter().any(|l| l.contains("Companion")), "the panel itself can still be toggled");
+    ui(cx, win, |w, cx| w.click("companion-toggle", cx));
+    // Even asked directly, nothing is sent: the UI refuses, and so does core.
+    cx.update_window(win, |_, window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.run_quick(TaskKind::Summarize, window, cx);
+            ws.ask_edit(crate::ai::EditKind::Fix, window, cx);
+            assert!(ws.ai.quick.is_empty() && ws.ai.edit.is_none());
+        })
+    })
+    .unwrap();
+    let refused = ws.update(cx, |ws, _| {
+        let req = ai::AiRequest { kind: TaskKind::Summarize, note_id: Some(id.clone()), text: "x".into(), input: None, research: false };
+        ai::prepare(&ws.store, ws.secrets.as_ref().unwrap(), req).err().map(|e| e.to_string())
+    });
+    assert_eq!(refused.as_deref(), Some("note is locked"));
+    assert_eq!(fake.state().count, 0, "the model server was never asked");
+}
+
+#[gpui_kit::test]
+fn switching_notes_cancels_the_running_chat(cx: &mut TestAppContext) {
+    let fake = Fake::start();
+    let s = store();
+    use_fake(&s, &fake);
+    let a = note(&s, "Alpha", "apples", &[]);
+    note(&s, "Beta", "bananas", &[]);
+    let (win, ws) = open_ai(cx, s);
+    ui(cx, win, |w, cx| {
+        w.click(("row", 1usize), cx); // Alpha
+        w.click("companion-toggle", cx);
+    });
+    ui(cx, win, |w, cx| {
+        w.click("ai-input", cx);
+        w.input("SLOW please", cx);
+    });
+    ui(cx, win, |w, cx| w.click("ai-send", cx));
+    wait(cx, "the first chunk", |cx| ws.read_with(cx, |ws, _| ws.ai.chat.as_ref().is_some_and(|c| !c.text.is_empty())));
+    ui(cx, win, |w, cx| w.click(("row", 0usize), cx)); // Beta
+    ui(cx, win, |_, _| {});
+    assert!(ws.read_with(cx, |ws, _| ws.ai.chat.is_none()), "the thread moved on, so its request is cancelled");
+    assert!(thread_of(cx, &ws, &a).is_empty());
+}

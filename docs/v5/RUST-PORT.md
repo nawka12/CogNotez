@@ -15,7 +15,7 @@ Branch `v5-gpui`, code in `desktop-rs/`. The Electron build in `desktop-v5/` sta
 |---|---|---|
 | R1 | Store (notes, tags, FTS search, settings, HLC revs). Main window: sidebar with search, filters, tag tree and list; tabs with session restore; note view with title, tags, meta, pin and trash; trash/restore/delete forever with confirm. Also autosave (400 ms, plus a flush on blur and close), light/dark/system theme, v5's 5 languages, single instance. | done |
 | R2 | Locked notes: notecrypto, locks, key cache, unlock UI. Backups and restore, export/import (v4 importer, .md files), media (`cognotez-media://`), templates, Settings view, command palette. | done |
-| R3 | AI Companion: client, prompts, research mode with SSRF guard, inline review. | |
+| R3 | AI Companion: client, prompts, research mode with SSRF guard, inline review. | done |
 | R4 | Sync v2: engine, folder and Drive transports, E2EE, conflict UI. It must pass `docs/v5/sync-v2-fixtures/`. | |
 | R5 | Live preview editor, bundled fonts (Source Serif 4, Fraunces), window bounds, focusing the running instance, updater, packaging and release workflow. | |
 
@@ -33,7 +33,7 @@ COGNOTEZ_DATA_DIR=/some/copy cargo run -p cognotez
   D=<scratch dir>/data; mkdir -p $D && cp ~/.config/cognotez-v5/cognotez.db* $D/   # read-only copy; never run against the real folder
   cargo build -p cognotez && COGNOTEZ_DATA_DIR=$D COGNOTEZ_DEBUG_OPEN=settings desktop-rs/scripts/shot.sh /path/out.png 6 target/debug/cognotez
   ```
-- **UI tests:** `gpui-kit` `test-support` drives the window by element id: `row`/`tab`/`tag` with an index, `note-title`, `note-body`, `search` (opens the palette), `open-settings`, `font-size`/`note-width` with an index, `lock`, `lock-now`, `unlock-password`, `pw-new`, `pw-confirm`, `pw-ok`, `save-status`, `add-tag`, `tag-input`, `pin`, `trash`, `restore`, `delete-forever`, `backup-now`, `backup-restore` with an index, `export-all`, `import-files`, `import-v4`, `import-file`. Plain divs need `.test_support()` to be findable.
+- **UI tests:** `gpui-kit` `test-support` drives the window by element id: `row`/`tab`/`tag` with an index, `note-title`, `note-body`, `search` (opens the palette), `open-settings`, `font-size`/`note-width` with an index, `lock`, `lock-now`, `unlock-password`, `pw-new`, `pw-confirm`, `pw-ok`, `save-status`, `add-tag`, `tag-input`, `pin`, `trash`, `restore`, `delete-forever`, `backup-now`, `backup-restore` with an index, `export-all`, `import-files`, `import-v4`, `import-file`. Companion: `companion-toggle`, `ai-input`, `ai-send`, `ai-stop`, `ai-summarize`, `ai-keypoints`, `ai-translate`, `ai-tags`, `ai-model-pill`, `ai-clear`, `ai-reply`/`ai-user` with an index, `ai-live-reply`; edits: `ai-review`, `ai-proposal`, `ai-accept`, `ai-reject`, `ai-edit-stop`, `ai-prompt-input`, `ai-prompt-ok`, `ai-tag` with an index, `ai-tags-add`; settings: `ai-provider`/`ai-model-pick` with an index, `ai-base-url`, `ai-model`, `ai-refresh-models`, `ai-key`, `ai-key-save`, `ai-key-remove`, `ai-context`, `ai-searxng`, `ai-test`, `ai-test-result`. AI tests use core's fake model server (`cognotez-core` feature `test-support`) and wait with `wait()`: the model runs on a real thread, polled every 30 ms. Plain divs need `.test_support()` to be findable.
 
 ## GPUI notes (gpui-kit 0.11 / gpui-pre 0.3.14)
 - **Icons:** the full Lucide catalog is `gpui_kit::assets::IconName`, registered with `.with_assets(AllAssets)`. `component::IconName` is a small subset.
@@ -46,6 +46,8 @@ COGNOTEZ_DATA_DIR=/some/copy cargo run -p cognotez
 - **Spellcheck:** the GPUI editor has none, so Settings leaves out v5's spellcheck toggle.
 - **Auto-lock:** keys idle out (5 min, swept every 30 s), but nothing locks on screen lock or suspend, because GPUI has no power events.
 - **PDF export:** not ported (it used Electron's `printToPDF`).
+- **AI edits:** the proposal streams into a card above the note and is accepted or rejected whole (Ctrl+Enter / Esc). v5's per-chunk accept/reject, its in-editor "working" marker and Ctrl+Shift+E are not ported; the palette has the edit actions.
+- **AI networking:** reqwest's blocking client runs each stream on a reader thread; the caller keeps v5's timers (60 s to headers, 120 s between chunks) and polls cancel. System proxy settings are ignored, as in Node's fetch.
 - **Images:** pasting an image stores it and inserts a `cognotez-media://` link, but the editor shows the link, not the picture.
 - **Editor:** title and meta stay put while the body scrolls inside the editor. In v5 the whole note scrolls.
 - **Dates and word counts:** dates use English month names (no ICU yet). Word counts split on whitespace and count CJK per character.

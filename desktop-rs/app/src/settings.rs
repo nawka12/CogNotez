@@ -28,6 +28,7 @@ pub struct Settings {
     lang: LangSelect,
     custom: Vec<Template>,
     pub backups: Vec<BackupInfo>,
+    pub scroll: ScrollHandle,
     _sub: Subscription,
 }
 
@@ -60,6 +61,7 @@ impl Settings {
             lang,
             custom: vec![],
             backups: vec![],
+            scroll: ScrollHandle::new(),
             _sub: sub,
         }
     }
@@ -74,7 +76,7 @@ impl Settings {
 }
 
 impl Workspace {
-    pub(crate) fn open_settings(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let get = |k: &str| self.store.setting_get(k).ok().flatten();
         let (custom, seeded) = templates::seed_custom(get("templates.custom").as_ref(), get("import.v4_templates").as_ref());
         if seeded {
@@ -83,6 +85,7 @@ impl Workspace {
         self.settings.custom = custom;
         self.settings.backups = cognotez_core::backup::list(&self.dir);
         self.settings.open = true;
+        self.open_ai_settings(window, cx);
         cx.notify();
     }
 
@@ -184,6 +187,7 @@ impl Workspace {
                 }),
             ));
 
+        let ai = v_flex().child(h2("settings.ai")).child(self.render_ai_settings(cx));
         let custom = self.settings.custom.iter().enumerate().map(|(i, tpl)| {
             let tpl2 = tpl.clone();
             row(
@@ -213,7 +217,7 @@ impl Workspace {
             .child(row(t("about.version", &[]), div().text_color(muted).child(env!("CARGO_PKG_VERSION")).into_any_element()))
             .child(row(t("about.dataFolder", &[]), div().text_color(muted).child(self.dir.display().to_string()).into_any_element()));
 
-        div().id("settings").test_support().flex_1().min_h_0().overflow_y_scroll().child(
+        div().id("settings").test_support().flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.settings.scroll).child(
             div().flex().justify_center().child(
                 v_flex()
                     .w_full()
@@ -236,6 +240,7 @@ impl Workspace {
                     )
                     .child(general)
                     .child(editor)
+                    .child(ai)
                     .child(templates)
                     .child(data)
                     .child(about),

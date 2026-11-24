@@ -1,4 +1,5 @@
 //! CogNotez core: everything that is not UI. Mirrors desktop-v5/src/main (no Electron there either).
+pub mod ai;
 pub mod crypto;
 pub mod db;
 pub mod guards;

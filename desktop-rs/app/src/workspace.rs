@@ -8,7 +8,7 @@ use cognotez_core::text::{TagRow, merge_tags, tag_rows};
 use gpui_kit::component::WindowExt;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Icon, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::TestSupportExt;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
-actions!(cognotez, [NewNote, TogglePalette, CloseTab, NextTab, PrevTab, SaveNow, Back]);
+actions!(cognotez, [NewNote, TogglePalette, CloseTab, NextTab, PrevTab, SaveNow, Back, ToggleCompanion, AcceptAi]);
 
 pub const MOD: &str = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" };
 const MAX_TABS: usize = 8;
@@ -46,6 +46,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-tab", NextTab, None),
         KeyBinding::new("ctrl-shift-tab", PrevTab, None),
         KeyBinding::new(m!("s"), SaveNow, None),
+        KeyBinding::new(m!("j"), ToggleCompanion, None),
+        KeyBinding::new(m!("enter"), AcceptAi, Some("Workspace")),
     ]);
 }
 
@@ -65,6 +67,7 @@ pub struct Workspace {
     pub(crate) filter: ListFilter,
     pub(crate) palette: crate::palette::Palette,
     pub(crate) settings: crate::settings::Settings,
+    pub(crate) ai: crate::ai::Ai,
     pub(crate) all: Vec<NoteSummary>,
     trash: Vec<NoteSummary>,
     tags: Vec<Tag>,
@@ -85,6 +88,7 @@ impl Workspace {
     pub fn new(store: Store, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let palette = crate::palette::Palette::new(window, cx);
         let settings = crate::settings::Settings::new(&store, window, cx);
+        let ai = crate::ai::Ai::new(&store, window, cx);
         let subs = vec![
             // Save whatever is pending when the window loses focus, like v5's blur flush.
             cx.observe_window_activation(window, |this, window, cx| {
@@ -126,6 +130,7 @@ impl Workspace {
             filter: ListFilter::All,
             palette,
             settings,
+            ai,
             all: vec![],
             trash: vec![],
             tags: vec![],
@@ -142,11 +147,22 @@ impl Workspace {
         };
         this.reload(cx);
         this.restore_session(window, cx);
-        // Screenshots in a headless compositor can't press keys: COGNOTEZ_DEBUG_OPEN=palette|settings (debug builds only).
+        // Screenshots in a headless compositor can't press keys: COGNOTEZ_DEBUG_OPEN=palette|settings|settings-ai|companion|companion-chat (debug builds only).
         #[cfg(debug_assertions)]
         match std::env::var("COGNOTEZ_DEBUG_OPEN").as_deref() {
             Ok("palette") => this.toggle_palette(window, cx),
-            Ok("settings") => this.open_settings(cx),
+            Ok("settings") => this.open_settings(window, cx),
+            Ok("settings-ai") => {
+                this.open_settings(window, cx);
+                this.settings.scroll.set_offset(point(px(0.), px(-300.)));
+                this.test_connection(window, cx);
+            }
+            Ok("companion") => this.toggle_companion(window, cx),
+            Ok("companion-chat") => {
+                this.toggle_companion(window, cx);
+                this.ai.input.update(cx, |s, cx| s.set_value("Plan my Lisbon trip in two short steps.", window, cx));
+                this.send_chat(window, cx);
+            }
             _ => {}
         }
         this
@@ -170,7 +186,7 @@ impl Workspace {
         self.session = (self.tabs.iter().map(|d| d.note.id.clone()).collect(), self.current_id());
     }
 
-    fn current_id(&self) -> Option<String> {
+    pub(crate) fn current_id(&self) -> Option<String> {
         self.current.and_then(|c| self.tabs.get(c)).map(|d| d.note.id.clone())
     }
 
@@ -465,7 +481,7 @@ impl Workspace {
                             .ghost()
                             .small()
                             .tooltip(t("settings.open", &[]))
-                            .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))),
+                            .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))),
                     )
                     .child(
                         Button::new("new-note")
@@ -661,12 +677,11 @@ impl Workspace {
     fn render_tabs(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let (border, muted, fg, paper, accent) = (theme.border, theme.muted_foreground, theme.foreground, theme.background, theme.primary);
-        h_flex()
+        let tabs = h_flex()
             .id("tabs")
-            .h(px(44.))
-            .flex_none()
-            .border_b_1()
-            .border_color(border)
+            .h_full()
+            .flex_1()
+            .min_w_0()
             .overflow_x_scroll()
             .children(self.tabs.iter().enumerate().map(|(i, d)| {
                 let on = self.current == Some(i);
@@ -698,7 +713,18 @@ impl Workspace {
                         this.current = Some(i);
                         cx.notify();
                     }))
-            }))
+            }));
+        h_flex().h(px(44.)).flex_none().border_b_1().border_color(border).child(tabs).child(
+            div().px_2().child(
+                Button::new("companion-toggle")
+                    .ghost()
+                    .small()
+                    .icon(IconName::Sparkles)
+                    .selected(self.ai.open)
+                    .tooltip(format!("{} ({MOD} J)", t("ai.toggle", &[])))
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_companion(window, cx))),
+            ),
+        )
     }
 
     fn render_empty(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -772,6 +798,7 @@ impl Focusable for Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.remember(); // every tab change re-renders; this is the one place that sees them all
+        self.sync_ai(window, cx);
         let theme = cx.theme();
         let (paper, fg) = (theme.background, theme.foreground);
         let main = match self.current {
@@ -780,6 +807,7 @@ impl Render for Workspace {
             _ => self.render_empty(cx).into_any_element(),
         };
         let palette = self.render_palette(window, cx);
+        let companion = self.ai.open.then(|| self.render_companion(cx).into_any_element());
         v_flex()
             .id("workspace")
             .key_context("Workspace")
@@ -791,7 +819,16 @@ impl Render for Workspace {
             .text_size(px(13.))
             .on_action(cx.listener(|this, _: &NewNote, window, cx| this.new_note(window, cx)))
             .on_action(cx.listener(|this, _: &TogglePalette, window, cx| this.toggle_palette(window, cx)))
-            .on_action(cx.listener(|this, _: &Back, _, cx| {
+            .on_action(cx.listener(|this, _: &ToggleCompanion, window, cx| this.toggle_companion(window, cx)))
+            .on_action(cx.listener(|this, _: &AcceptAi, window, cx| {
+                if !this.accept_edit(window, cx) {
+                    cx.propagate();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &Back, window, cx| {
+                if this.ai_escape(window, cx) {
+                    return;
+                }
                 if this.settings.open && !this.palette.open {
                     this.settings.open = false;
                     cx.notify();
@@ -810,7 +847,8 @@ impl Render for Workspace {
                     .flex_1()
                     .min_h_0()
                     .child(self.render_sidebar(cx))
-                    .child(v_flex().flex_1().min_w_0().h_full().child(self.render_tabs(cx)).child(main)),
+                    .child(v_flex().flex_1().min_w_0().h_full().child(self.render_tabs(cx)).child(main))
+                    .children(companion),
             )
             .child(self.render_status(cx))
             .children(palette)

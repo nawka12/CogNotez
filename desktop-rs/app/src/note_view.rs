@@ -213,6 +213,7 @@ pub fn render(ws: &mut Workspace, i: usize, window: &mut Window, cx: &mut Contex
             )
     });
 
+    let card = crate::ai_edit::review_card(ws, &id, cx).map(IntoElement::into_any_element);
     let tags = note.tags.iter().enumerate().map(|(n, tag)| {
         let (id, tag1, tag2) = (id.clone(), tag.clone(), tag.clone());
         h_flex()
@@ -377,6 +378,7 @@ pub fn render(ws: &mut Workspace, i: usize, window: &mut Window, cx: &mut Contex
                     .mb_2(),
             )
             .child(meta)
+            .children(card)
             .child(content),
     )
 }
