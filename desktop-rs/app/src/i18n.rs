@@ -57,8 +57,12 @@ fn system_lang() -> &'static str {
 
 /// Picks `key_one` when `n` is "1" and the language has it; a key the language lacks falls back to English.
 pub fn t(key: &str, vars: &[(&str, &str)]) -> String {
+    t_in(lang(), key, vars)
+}
+
+fn t_in(lang: &str, key: &str, vars: &[(&str, &str)]) -> String {
     let dicts = &*DICTS;
-    let d = &dicts[lang()];
+    let d = &dicts[lang];
     let en = &dicts["en"];
     let src = if d.contains_key(key) { d } else { en };
     let mut s = src.get(key).cloned().unwrap_or_else(|| key.to_string());
@@ -115,9 +119,9 @@ mod tests {
         set_lang("en");
         assert_eq!(t("untitled", &[]), "Untitled");
         assert_eq!(t("tabs.close", &[("title", "X")]), "Close X");
-        set_lang("id");
-        assert_ne!(t("untitled", &[]), "");
-        assert_eq!(t("no.such.key", &[]), "no.such.key");
+        // Never switch the global language to another one here: other tests run in parallel and read it.
+        assert_ne!(t_in("id", "untitled", &[]), "");
+        assert_eq!(t_in("id", "no.such.key", &[]), "no.such.key");
         set_lang("xx");
         assert_eq!(lang(), "en");
     }

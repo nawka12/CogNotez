@@ -1,9 +1,9 @@
 //! The Companion side panel: the open note's thread (or the global one), the live reply, quick results, quick
 //! actions and the composer. Ported from v5's Companion.svelte.
-use crate::ai::{Ai, remote_name};
+use crate::ai::{Ai, remote_name, usage_segments};
 use crate::i18n::t;
 use crate::workspace::Workspace;
-use cognotez_core::ai::TaskKind;
+use cognotez_core::ai::{Provider, TaskKind};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
@@ -46,7 +46,12 @@ impl Workspace {
         let ready = self.ai_ready();
         let ai: &Ai = &self.ai;
         let busy = ai.busy();
-        let model = if ai.cfg.model.is_empty() { t("ai.noModel", &[]) } else { ai.cfg.model.clone() };
+        let model = ai.model_label(&ai.cfg.model);
+        // "Opus 4.8 · High" when Claude runs with an effort set.
+        let model = match ai.cfg.effort.as_str() {
+            effort if ai.cfg.provider == Provider::ClaudeCode && !effort.is_empty() => format!("{model} · {}", t(&format!("ai.effort.{effort}"), &[])),
+            _ => model,
+        };
         let live = ai.chat.as_ref().filter(|c| c.key == key);
         let quick: Vec<_> = ai.quick.iter().filter(|q| Some(&q.doc_id) == key.as_ref()).collect();
         let empty = ai.thread.is_empty() && quick.is_empty() && live.is_none();
@@ -76,7 +81,7 @@ impl Workspace {
                 if m.role == cognotez_core::ai::prompts::Role::User {
                     thread = thread.child(self.render_user_msg(("ai-user", i), &m.content, cx));
                 } else {
-                    let ctx = t("ai.used", &[("what", &what), ("model", m.model.as_deref().unwrap_or(""))]);
+                    let ctx = t("ai.used", &[("what", &what), ("model", &m.model.as_deref().filter(|m| !m.is_empty()).map(|m| ai.model_label(m)).unwrap_or_default())]);
                     thread = thread.child(v_flex().gap_1().child(self.render_reply(("ai-reply", i), &m.content)).child(div().text_color(muted).child(ctx)));
                 }
             }
@@ -129,7 +134,7 @@ impl Workspace {
                         .when_some(c.error.clone(), |d, e| d.child(div().id("ai-error").test_support().aria_label(e.clone()).text_color(danger).child(e)))
                         .when(c.running, |d| {
                             let search = t(if c.research { "ai.searchOn" } else { "ai.searchOff" }, &[]);
-                            d.child(div().text_color(muted).child(t("ai.usedLive", &[("what", &what), ("search", &search), ("model", &ai.cfg.model)])))
+                            d.child(div().text_color(muted).child(t("ai.usedLive", &[("what", &what), ("search", &search), ("model", &model)])))
                         }),
                 );
             }
@@ -138,6 +143,19 @@ impl Workspace {
             }
         }
 
+        let usage = (ai.cfg.provider == Provider::ClaudeCode).then(|| ai.limits.as_ref().map(usage_segments)).flatten().filter(|s| !s.is_empty());
+        let usage = usage.map(|segs| {
+            let label = segs.iter().map(|s| s.0.as_str()).collect::<Vec<_>>().join(" · ");
+            let warn = theme.warning;
+            let mut line = h_flex().id("ai-usage").test_support().aria_label(label).flex_none().flex_wrap().gap_x_1().px_4().pb_2().text_size(px(12.)).text_color(muted);
+            for (i, (text, bad)) in segs.into_iter().enumerate() {
+                if i > 0 {
+                    line = line.child("·");
+                }
+                line = line.child(div().text_color(if bad { warn } else { muted }).child(text));
+            }
+            line
+        });
         let chip = |id: &'static str, label: &str| Button::new(id).small().outline().label(t(label, &[])).disabled(!ready || busy);
         let chips = h_flex()
             .flex_wrap()
@@ -241,6 +259,7 @@ impl Workspace {
                     ),
             )
             .child(thread)
+            .children(usage)
             .child(chips)
             .child(composer)
     }

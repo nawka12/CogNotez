@@ -59,6 +59,8 @@ pub struct Workspace {
     pub(crate) store: Rc<Store>,
     /// The data folder: backups, media.
     pub(crate) dir: PathBuf,
+    /// Where the Claude Code CLI is and runs (Claude (subscription) provider). Tests point it at a fake script.
+    pub(crate) claude: cognotez_core::ai::claude::ClaudeEnv,
     /// Where v4 data is read from; tests point it at a scratch folder.
     pub(crate) v4_dir: Option<PathBuf>,
     /// Keyring for v4 imports; None means the platform's. Tests set a mock.
@@ -123,6 +125,7 @@ impl Workspace {
         window.focus(&focus, cx);
         let mut this = Self {
             store: Rc::new(store),
+            claude: cognotez_core::ai::claude::ClaudeEnv::new(&dir),
             dir,
             v4_dir: cognotez_core::import::v4_local::default_v4_dir(),
             secrets: None,
@@ -147,7 +150,7 @@ impl Workspace {
         };
         this.reload(cx);
         this.restore_session(window, cx);
-        // Screenshots in a headless compositor can't press keys: COGNOTEZ_DEBUG_OPEN=palette|settings|settings-ai|companion|companion-chat (debug builds only).
+        // Screenshots in a headless compositor can't press keys: COGNOTEZ_DEBUG_OPEN=palette|settings|settings-ai|settings-model|companion|companion-chat (debug builds only).
         #[cfg(debug_assertions)]
         match std::env::var("COGNOTEZ_DEBUG_OPEN").as_deref() {
             Ok("palette") => this.toggle_palette(window, cx),
@@ -156,6 +159,17 @@ impl Workspace {
                 this.open_settings(window, cx);
                 this.settings.scroll.set_offset(point(px(0.), px(-300.)));
                 this.test_connection(window, cx);
+            }
+            Ok("settings-model") => {
+                // The model dropdown, open once the list has loaded: focus it and press Down, as a keyboard user would.
+                this.open_settings(window, cx);
+                this.settings.scroll.set_offset(point(px(0.), px(-300.)));
+                cx.spawn_in(window, async move |this, cx| {
+                    cx.background_executor().timer(Duration::from_millis(1500)).await;
+                    this.update_in(cx, |ws, window, cx| ws.ai.form.model_select.update(cx, |s, cx| s.focus(window, cx))).ok();
+                    cx.update(|window, cx| window.dispatch_keystroke(Keystroke::parse("down").unwrap(), cx)).ok();
+                })
+                .detach();
             }
             Ok("companion") => this.toggle_companion(window, cx),
             Ok("companion-chat") => {

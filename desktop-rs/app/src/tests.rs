@@ -660,8 +660,11 @@ fn settings_ai_saves_the_config_and_tests_the_connection(cx: &mut TestAppContext
         w.input(&format!("http://127.0.0.1:{}/v1", fake.port), cx);
         w.press("enter", cx);
     });
-    wait(cx, "the model list", |cx| ws.read_with(cx, |ws, _| ws.ai.models == ["fake", "fake-large"]));
-    ui(cx, win, |w, cx| w.click(("ai-model-pick", 0usize), cx));
+    wait(cx, "the model list", |cx| ws.read_with(cx, |ws, _| ws.ai.models.iter().map(|m| m.id.as_str()).eq(["fake", "fake-large"])));
+    ui(cx, win, |w, cx| w.click("ai-model-select", cx));
+    ui(cx, win, |w, cx| w.press("down", cx));
+    ui(cx, win, |w, cx| w.press("enter", cx));
+    cx.run_until_parked();
     ui(cx, win, |w, cx| w.click("ai-test", cx));
     wait(cx, "the test result", |cx| ws.read_with(cx, |ws, _| ws.ai.form.result.is_some()));
     ui(cx, win, |w, _| assert_eq!(w.find("ai-test-result").label(), Some("Connected. fake is ready, running on this computer.")));
@@ -743,4 +746,248 @@ fn switching_notes_cancels_the_running_chat(cx: &mut TestAppContext) {
     ui(cx, win, |_, _| {});
     assert!(ws.read_with(cx, |ws, _| ws.ai.chat.is_none()), "the thread moved on, so its request is cancelled");
     assert!(thread_of(cx, &ws, &a).is_empty());
+}
+
+// ---- Claude (subscription) --------------------------------------------------------------------
+// A fake `claude` script (core's, behind `test-support`): the real CLI is never run.
+
+use cognotez_core::ai::fake::FakeClaude;
+
+const SIGNED_IN: &str = r#"{"loggedIn":true,"authMethod":"claude.ai","email":"me@example.com","subscriptionType":"pro"}"#;
+
+/// A window whose store already uses the Claude provider and whose CLI is `fake`.
+fn open_claude(cx: &mut TestAppContext, s: Store, fake: &FakeClaude) -> (AnyWindowHandle, Entity<Workspace>) {
+    ai::set_config(&s, AiConfigPatch { provider: Some(Provider::ClaudeCode), ..Default::default() }).unwrap();
+    let (win, ws) = open_ai(cx, s);
+    let env = fake.env();
+    ws.update(cx, |ws, _| ws.claude = env);
+    (win, ws)
+}
+
+fn open_ai_settings(cx: &mut TestAppContext, win: AnyWindowHandle) {
+    ui(cx, win, |w, cx| w.click("open-settings", cx));
+    ui(cx, win, |w, cx| w.scroll("settings", ScrollDelta::Pixels(point(px(0.), px(-300.))), cx));
+}
+
+fn account_label(cx: &mut TestAppContext, win: AnyWindowHandle) -> Option<String> {
+    let mut label = None;
+    ui(cx, win, |w, _| label = w.try_find("ai-claude-account").and_then(|e| e.label().map(String::from)));
+    label
+}
+
+#[gpui_kit::test]
+fn claude_settings_show_the_account_hide_the_key_and_test_the_connection(cx: &mut TestAppContext) {
+    let fake = FakeClaude::new();
+    fake.status(SIGNED_IN);
+    let s = store();
+    let (win, ws) = open_ai(cx, s);
+    let env = fake.env();
+    ws.update(cx, |ws, _| ws.claude = env);
+    open_ai_settings(cx, win);
+    ui(cx, win, |w, _| assert!(w.try_find("ai-base-url").is_some() && w.try_find("ai-claude-account").is_none()));
+    ui(cx, win, |w, cx| w.click(("ai-provider", 5usize), cx));
+    wait(cx, "the account", |cx| ws.read_with(cx, |ws, _| ws.ai.form.claude.auth.is_some()));
+    ui(cx, win, |_, _| {});
+    assert_eq!(account_label(cx, win).as_deref(), Some("Signed in as me@example.com · Pro plan"));
+    ui(cx, win, |w, _| {
+        assert!(w.try_find("ai-base-url").is_none() && w.try_find("ai-key").is_none() && w.try_find("ai-key-save").is_none(), "no address or key for Claude");
+        assert!(w.try_find("ai-claude-sign-out").is_some() && w.try_find("ai-claude-sign-in").is_none());
+    });
+    let cfg = ws.read_with(cx, |ws, _| ai::get_config(&ws.store).unwrap());
+    assert_eq!((cfg.provider, cfg.model.as_str(), cfg.context_tokens), (Provider::ClaudeCode, "", 200_000));
+    ui(cx, win, |w, cx| w.click("ai-test", cx));
+    wait(cx, "the test result", |cx| ws.read_with(cx, |ws, _| ws.ai.form.result.is_some()));
+    ui(cx, win, |w, _| assert_eq!(w.find("ai-test-result").label(), Some("Connected. Claude (Pro plan) is ready, on a remote server.")));
+    // Sign out: the fake flips its status.
+    ui(cx, win, |w, cx| w.click("ai-claude-sign-out", cx));
+    wait(cx, "signing out", |cx| ws.read_with(cx, |ws, _| ws.ai.form.claude.auth.as_ref().is_some_and(|a| !a.logged_in)));
+    ui(cx, win, |w, _| assert!(w.try_find("ai-claude-sign-in").is_some() && w.try_find("ai-claude-sign-out").is_none()));
+    assert_eq!(fake.read("auth-args.bin").split('\0').nth(1), Some("status"));
+}
+
+#[gpui_kit::test]
+fn claude_chat_streams_through_the_cli_and_shows_the_usage_line(cx: &mut TestAppContext) {
+    let fake = FakeClaude::new();
+    fake.reply("claude-haiku-5-5", &["Hello ", "there"]);
+    let s = store();
+    let id = note(&s, "Alpha", "apples are red", &[]);
+    let (win, ws) = open_claude(cx, s, &fake);
+    ui(cx, win, |w, cx| {
+        w.click(("row", 0usize), cx);
+        w.click("companion-toggle", cx);
+    });
+    ui(cx, win, |w, _| assert!(w.try_find("ai-usage").is_none(), "no usage before the first reply"));
+    ui(cx, win, |w, cx| {
+        w.click("ai-input", cx);
+        w.input("what colour?", cx);
+    });
+    ui(cx, win, |w, cx| w.click("ai-send", cx));
+    wait(cx, "the stored reply", |cx| ws.read_with(cx, |ws, _| ws.ai.chat.is_none() && ws.ai.thread.len() == 2));
+    let want = [("User".to_string(), "what colour?".to_string()), ("Assistant".to_string(), "Hello there".to_string())];
+    assert_eq!(thread_of(cx, &ws, &id), want);
+    assert_eq!(ws.read_with(cx, |ws, _| ws.ai.thread[1].model.clone()).as_deref(), Some("claude-haiku-5-5"));
+    ui(cx, win, |w, _| assert_eq!(w.find("ai-usage").label(), Some("5-hour limit: 5% used · Weekly: 69% used")));
+    let stdin = fake.read("stdin.txt");
+    assert!(stdin.contains("apples are red") && stdin.contains("what colour?"));
+    assert!(!fake.args().join(" ").contains("apples"), "the note never reaches argv");
+}
+
+#[gpui_kit::test]
+fn claude_signed_out_offers_sign_in_with_the_browser_link_as_a_fallback(cx: &mut TestAppContext) {
+    let fake = FakeClaude::new();
+    fake.status(r#"{"loggedIn":false,"authMethod":"none"}"#).set("status.code", "1");
+    fake.set("login.txt", "Opening browser to sign in…\nIf the browser didn't open, visit:\nhttps://claude.ai/oauth/authorize?abc\n");
+    let (win, ws) = open_claude(cx, store(), &fake);
+    open_ai_settings(cx, win);
+    wait(cx, "the status", |cx| ws.read_with(cx, |ws, _| ws.ai.form.claude.auth.is_some()));
+    ui(cx, win, |w, _| assert!(w.try_find("ai-claude-sign-in").is_some() && w.try_find("ai-claude-sign-out").is_none()));
+    ui(cx, win, |w, cx| w.click("ai-claude-sign-in", cx));
+    wait(cx, "the link", |cx| ws.read_with(cx, |ws, _| ws.ai.form.claude.url.is_some()));
+    ui(cx, win, |_, _| {});
+    assert_eq!(account_label(cx, win).as_deref(), Some("Waiting for your browser…"));
+    ui(cx, win, |w, cx| w.click("ai-claude-link", cx));
+    assert_eq!(cx.opened_url().as_deref(), Some("https://claude.ai/oauth/authorize?abc"));
+    ui(cx, win, |w, cx| w.click("ai-claude-cancel", cx));
+    ui(cx, win, |w, _| assert!(w.try_find("ai-claude-sign-in").is_some() && w.try_find("ai-claude-cancel").is_none()));
+    assert!(ws.read_with(cx, |ws, _| ws.ai.form.claude.login.is_none()));
+}
+
+#[gpui_kit::test]
+fn claude_missing_from_this_computer_links_to_the_download(cx: &mut TestAppContext) {
+    let fake = FakeClaude::new();
+    let (win, ws) = open_claude(cx, store(), &fake);
+    ws.update(cx, |ws, _| ws.claude.bin = Some(fake.dir.join("nope")));
+    open_ai_settings(cx, win);
+    wait(cx, "the status", |cx| ws.read_with(cx, |ws, _| ws.ai.form.claude.auth.is_some()));
+    ui(cx, win, |_, _| {});
+    assert_eq!(account_label(cx, win).as_deref(), Some("Claude Code isn't installed"));
+    ui(cx, win, |w, cx| w.click("ai-claude-install", cx));
+    assert_eq!(cx.opened_url().as_deref(), Some("https://claude.com/claude-code"));
+}
+
+#[gpui_kit::test]
+fn claude_model_dropdown_lists_the_cli_models_and_the_pick_reaches_the_next_chat(cx: &mut TestAppContext) {
+    let fake = FakeClaude::new();
+    fake.status(SIGNED_IN).models(cognotez_core::ai::fake::sample_models()).reply("claude-opus-4-8", &["Done."]);
+    let s = store();
+    note(&s, "Alpha", "apples are red", &[]);
+    let (win, ws) = open_claude(cx, s, &fake);
+    open_ai_settings(cx, win);
+    ui(cx, win, |w, cx| w.click("ai-refresh-models", cx));
+    wait(cx, "the model list", |cx| ws.read_with(cx, |ws, _| ws.ai.models.len() == 5));
+    // The request the CLI got: one initialize, no prompt.
+    assert!(fake.read("init-stdin.txt").contains("\"subtype\":\"initialize\""));
+    // Names, not ids, with the default entry standing for "no model".
+    let names = ws.read_with(cx, |ws, _| ws.ai.models.iter().map(|m| ws.ai.model_label(&m.id)).collect::<Vec<_>>());
+    assert_eq!(names, ["Default (recommended)", "Opus 5.5", "Opus 4.8", "Sonnet 4.6", "Fable 5.1"]);
+    let picked = |cx: &mut TestAppContext| ws.read_with(cx, |ws, cx| ws.ai.form.model_select.read(cx).selected_value().cloned());
+    assert_eq!(picked(cx).as_deref(), Some("default"));
+
+    // Open the dropdown and move to Opus 4.8: Default, Opus 5.5, Opus 4.8.
+    ui(cx, win, |w, cx| w.click("ai-model-select", cx));
+    ui(cx, win, |w, cx| w.press("down", cx));
+    ui(cx, win, |w, cx| w.press("down", cx));
+    ui(cx, win, |w, cx| w.press("enter", cx));
+    cx.run_until_parked();
+    ui(cx, win, |_, _| {});
+    let cfg = ws.read_with(cx, |ws, _| ai::get_config(&ws.store).unwrap());
+    assert_eq!((cfg.provider, cfg.model.as_str()), (Provider::ClaudeCode, "claude-opus-4-8"));
+    assert_eq!(picked(cx).as_deref(), Some("claude-opus-4-8"));
+    let typed = ws.read_with(cx, |ws, cx| ws.ai.form.model.read(cx).value().to_string());
+    assert_eq!(typed, "claude-opus-4-8", "the id stays editable");
+
+    // The Companion and the palette say "Opus 4.8", not the id.
+    ui(cx, win, |w, cx| w.scroll("settings", ScrollDelta::Pixels(point(px(0.), px(600.))), cx));
+    ui(cx, win, |w, cx| w.click("settings-back", cx));
+    ui(cx, win, |w, cx| {
+        w.click(("row", 0usize), cx);
+        w.click("companion-toggle", cx);
+    });
+    ui(cx, win, |w, cx| w.click("ai-model-pill", cx));
+    cx.run_until_parked();
+    let labels = ws.read_with(cx, |ws, _| ws.palette_labels());
+    assert_eq!(labels, ["Default (recommended)", "Opus 5.5", "Opus 4.8", "Sonnet 4.6", "Fable 5.1"]);
+    ui(cx, win, |w, cx| w.press("escape", cx));
+
+    // The next chat runs with that model.
+    ui(cx, win, |w, cx| {
+        w.click("ai-input", cx);
+        w.input("hello", cx);
+    });
+    ui(cx, win, |w, cx| w.click("ai-send", cx));
+    wait(cx, "the reply", |cx| ws.read_with(cx, |ws, _| ws.ai.chat.is_none() && ws.ai.thread.len() == 2));
+    assert!(fake.args().windows(2).any(|a| a == ["--model", "claude-opus-4-8"]), "{:?}", fake.args());
+
+    // Back to Default: no model is stored.
+    cx.update_window(win, |_, window, cx| ws.update(cx, |ws, cx| ws.set_model("default", window, cx))).unwrap();
+    assert_eq!(ws.read_with(cx, |ws, _| ai::get_config(&ws.store).unwrap().model), "");
+    assert_eq!(ws.read_with(cx, |ws, _| ws.ai.model_label("")), "Default (recommended)");
+}
+
+#[gpui_kit::test]
+fn claude_effort_row_follows_the_model_and_the_pick_reaches_the_next_chat(cx: &mut TestAppContext) {
+    let fake = FakeClaude::new();
+    fake.status(SIGNED_IN).models(cognotez_core::ai::fake::sample_models()).reply("claude-opus-5-5", &["Done."]);
+    let s = store();
+    note(&s, "Alpha", "apples are red", &[]);
+    let (win, ws) = open_claude(cx, s, &fake);
+    open_ai_settings(cx, win);
+    ui(cx, win, |w, cx| w.click("ai-refresh-models", cx));
+    wait(cx, "the model list", |cx| ws.read_with(cx, |ws, _| ws.ai.models.len() == 5));
+    // Option i of the Effort row is "ai-effort" child i; None when the row is hidden.
+    let option = |cx: &mut TestAppContext, i: usize| {
+        let mut found = false;
+        ui(cx, win, |w, _| found = w.try_find(("ai-effort", i)).is_some());
+        found
+    };
+    let cfg = |cx: &mut TestAppContext| ws.read_with(cx, |ws, _| ai::get_config(&ws.store).unwrap());
+
+    // Default takes effort: Default plus all five levels.
+    assert!(option(cx, 5) && !option(cx, 6), "Default + five levels");
+    // Opus 5.5 takes only low and high: Default, Low, High.
+    ui(cx, win, |w, cx| w.click("ai-model-select", cx));
+    ui(cx, win, |w, cx| w.press("down", cx));
+    ui(cx, win, |w, cx| w.press("enter", cx));
+    cx.run_until_parked();
+    ui(cx, win, |_, _| {});
+    assert_eq!(cfg(cx).model, "opus");
+    assert!(option(cx, 2) && !option(cx, 3), "Default, Low, High only");
+
+    // Pick High: saved, and the next chat passes it to the CLI.
+    ui(cx, win, |w, cx| w.click(("ai-effort", 2usize), cx));
+    ui(cx, win, |_, _| {});
+    assert_eq!(cfg(cx).effort, "high");
+    ui(cx, win, |w, cx| w.scroll("settings", ScrollDelta::Pixels(point(px(0.), px(600.))), cx));
+    ui(cx, win, |w, cx| w.click("settings-back", cx));
+    ui(cx, win, |w, cx| {
+        w.click(("row", 0usize), cx);
+        w.click("companion-toggle", cx);
+    });
+    ui(cx, win, |w, cx| {
+        w.click("ai-input", cx);
+        w.input("hello", cx);
+    });
+    ui(cx, win, |w, cx| w.click("ai-send", cx));
+    wait(cx, "the reply", |cx| ws.read_with(cx, |ws, _| ws.ai.chat.is_none() && ws.ai.thread.len() == 2));
+    assert!(fake.args().windows(2).any(|a| a == ["--effort", "high"]), "{:?}", fake.args());
+
+    // Opus 4.8 takes no effort: the row is hidden and the saved effort is reset.
+    cx.update_window(win, |_, window, cx| ws.update(cx, |ws, cx| ws.set_model("claude-opus-4-8", window, cx))).unwrap();
+    open_ai_settings(cx, win);
+    assert_eq!(cfg(cx).model, "claude-opus-4-8");
+    assert_eq!(cfg(cx).effort, "");
+    assert!(!option(cx, 0), "the row is hidden");
+}
+
+#[test]
+fn model_choices_search_by_name_id_and_description() {
+    use crate::settings_ai::ModelChoice;
+    use gpui_kit::component::select::SelectItem;
+    let m = ModelChoice::new("claude-opus-4-8", "Opus 4.8", Some("For complex work".into()));
+    for q in ["opus", "OPUS 4.8", "4-8", "complex", "opus work", ""] {
+        assert!(m.matches(q), "{q}");
+    }
+    for q in ["sonnet", "opus 5"] {
+        assert!(!m.matches(q), "{q}");
+    }
 }

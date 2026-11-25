@@ -78,6 +78,7 @@ fn cfg(f: &Fake) -> AiConfig {
         model: "fake".into(),
         context_tokens: 4096,
         searxng_url: String::new(),
+        effort: String::new(),
     }
 }
 fn ollama(f: &Fake) -> AiConfig {
@@ -257,6 +258,7 @@ fn drain(path: &str, port: u16, t: Timeouts) -> Result<String, AiError> {
         model: "m".into(),
         context_tokens: 2048,
         searxng_url: String::new(),
+        effort: String::new(),
     };
     let mut out = String::new();
     stream_chat(&c, None, &msgs("x"), 0.0, &AtomicBool::new(false), t, &mut |d| out.push_str(d))?;
@@ -468,7 +470,7 @@ fn patch(v: Value) -> AiConfigPatch {
     serde_json::from_value(v).unwrap()
 }
 fn cfg_of(provider: Provider, base: &str, model: &str, ctx: i64, searx: &str) -> AiConfig {
-    AiConfig { provider, base_url: base.into(), model: model.into(), context_tokens: ctx, searxng_url: searx.into() }
+    AiConfig { provider, base_url: base.into(), model: model.into(), context_tokens: ctx, searxng_url: searx.into(), effort: String::new() }
 }
 fn note(s: &Store, body: &str) -> String {
     s.create(NoteInput { title: Some("t".into()), body: Some(body.into()), tags: None }).unwrap().id
@@ -651,7 +653,7 @@ fn prep_err(t: &T, req: AiRequest) -> String {
     prepare(&t.store, &t.secrets, req).err().expect("should be refused").to_string()
 }
 fn done(text: &str) -> Result<AiDone, AiError> {
-    Ok(AiDone { text: text.into(), model: "fake".into() })
+    Ok(AiDone { text: text.into(), model: "fake".into(), limits: None })
 }
 
 #[test]
@@ -797,7 +799,7 @@ fn works_for_ollama_num_ctx_arrives_and_test_and_models_use_the_same_config() {
     let c = conn(&t.store, &t.secrets).unwrap();
     let st = c.test();
     assert_eq!((st.ok, st.provider, st.local), (true, Provider::Ollama, true));
-    assert_eq!(c.models().unwrap(), [AiModel { id: "fake-small:latest".into() }, AiModel { id: "fake:latest".into() }]);
+    assert_eq!(c.models().unwrap(), [AiModel::new("fake-small:latest"), AiModel::new("fake:latest")]);
 }
 
 #[test]

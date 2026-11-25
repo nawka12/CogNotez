@@ -4,13 +4,15 @@
 //! threads is just dropping state.
 use crate::i18n::t;
 use crate::workspace::Workspace;
-use cognotez_core::ai::client::is_local_url;
-use cognotez_core::ai::{self, AiConfig, AiDone, AiError, AiJob, AiMessage, AiRequest, AiStatus, Provider, TaskKind};
+use crate::settings_ai::ModelChoice;
+use cognotez_core::ai::claude::{self, ClaudeAuth, ClaudeLogin, Limits};
+use cognotez_core::ai::{self, AiConfig, AiConn, AiDone, AiError, AiJob, AiMessage, AiModel, AiRequest, AiStatus, Provider, TaskKind};
 use cognotez_core::model::SecretName;
 use cognotez_core::secrets::Secrets;
 use cognotez_core::text::{count_words, merge_tags};
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::component::notification::Notification;
+use gpui_kit::component::select::SelectState;
 use gpui_kit::component::WindowExt;
 use gpui_kit::*;
 use std::ops::Range;
@@ -94,10 +96,27 @@ pub struct Edit {
     pub run: Option<Run>,
 }
 
+/// The Claude (subscription) account row: what `claude auth status` said and a sign-in in progress.
+#[derive(Default)]
+pub struct ClaudeUi {
+    /// `None` until the first check has come back.
+    pub auth: Option<ClaudeAuth>,
+    pub login: Option<ClaudeLogin>,
+    /// The link the CLI printed in case the browser didn't open.
+    pub url: Option<String>,
+    pub signing_out: bool,
+    pub error: Option<String>,
+    /// Polls the sign-in; dropping it stops it.
+    pub watch: Option<Task<()>>,
+}
+
 /// The settings form's own state (inputs, key, model list, test result).
 pub struct AiForm {
     pub base_url: Entity<InputState>,
+    /// The custom model id: anything the list doesn't have.
     pub model: Entity<InputState>,
+    /// The searchable list of the provider's models. Items follow `Ai::models` (see `sync_model_select`).
+    pub model_select: Entity<SelectState<Vec<ModelChoice>>>,
     pub context: Entity<InputState>,
     pub searxng: Entity<InputState>,
     pub key: Entity<InputState>,
@@ -107,6 +126,7 @@ pub struct AiForm {
     pub loading_models: bool,
     pub testing: bool,
     pub result: Option<AiStatus>,
+    pub claude: ClaudeUi,
 }
 
 pub struct Ai {
@@ -114,7 +134,10 @@ pub struct Ai {
     pub cfg: AiConfig,
     /// Result of the last connection test; tells whether the model is on this computer.
     pub status: Option<AiStatus>,
-    pub models: Vec<String>,
+    /// Claude (subscription): usage the CLI reported with the latest reply. Kept in memory only.
+    pub limits: Option<Limits>,
+    /// The provider's models with their display names; empty until listed.
+    pub models: Vec<AiModel>,
     /// Whose thread `thread` is: `Some(None)` is the global one; `None`, none loaded yet.
     pub loaded: Option<Option<String>>,
     pub thread: Vec<AiMessage>,
@@ -138,13 +161,29 @@ pub fn provider_name(p: Provider) -> &'static str {
         Provider::Llamacpp => "llamacpp",
         Provider::Openrouter => "openrouter",
         Provider::Custom => "custom",
+        Provider::ClaudeCode => "claude-code",
     }
+}
+
+/// "5-hour limit: 5% used", "Weekly: 69% used"...: one per window the CLI reported. The flag marks a window that isn't
+/// plainly "allowed", which also carries its reset time (local).
+pub fn usage_segments(l: &Limits) -> Vec<(String, bool)> {
+    let line = |w: &cognotez_core::ai::claude::LimitWindow| {
+        let pct = (w.utilization? * 100.).round().to_string();
+        let key = if matches!(w.name.as_str(), "five_hour" | "seven_day") { format!("ai.limit.{}", w.name) } else { "ai.limit.other".into() };
+        let text = t(&key, &[("pct", &pct), ("name", &w.name.replace('_', " "))]);
+        let at = w.resets_at.filter(|_| w.warns()).map(cognotez_core::ai::claude::reset_time).filter(|s| !s.is_empty());
+        Some((at.map_or(text.clone(), |when| t("ai.limit.resets", &[("line", &text), ("when", &when)])), w.warns()))
+    };
+    l.windows.iter().filter_map(line).collect()
 }
 
 /// Who gets the text: a friendly name for OpenRouter, otherwise the server's host name.
 pub fn remote_name(cfg: &AiConfig) -> String {
-    if cfg.provider == Provider::Openrouter {
-        return "OpenRouter".into();
+    match cfg.provider {
+        Provider::Openrouter => return "OpenRouter".into(),
+        Provider::ClaudeCode => return "Anthropic".into(),
+        _ => {}
     }
     cfg.base_url.split("//").nth(1).and_then(|r| r.split(['/', ':']).next()).unwrap_or(&cfg.base_url).to_string()
 }
@@ -248,6 +287,9 @@ fn start(job: AiJob, window: &mut Window, cx: &mut Context<Workspace>, on: impl 
         }
         let applied = this.update_in(cx, |ws, window, cx| {
             for msg in batch {
+                if let Msg::Done(Ok(AiDone { limits: Some(l), .. }), _) = &msg {
+                    ws.ai.limits = Some(l.clone());
+                }
                 on(ws, msg, window, cx);
             }
         });
@@ -263,6 +305,40 @@ fn toast(window: &mut Window, n: Notification, cx: &mut App) {
 }
 
 impl Ai {
+    /// What the config stores for a list entry.
+    pub fn model_value(&self, id: &str) -> String {
+        if self.cfg.provider == Provider::ClaudeCode && id == claude::DEFAULT_MODEL { String::new() } else { id.into() }
+    }
+
+    /// The list entry that stands for the saved model: for Claude, no model is the "default" entry.
+    pub fn model_key(&self) -> String {
+        if self.cfg.provider == Provider::ClaudeCode && claude::is_default(&self.cfg.model) { claude::DEFAULT_MODEL.into() } else { self.cfg.model.clone() }
+    }
+
+    /// The effort levels a model offers (none unless it takes `--effort`). Empty for an unknown model.
+    pub fn effort_levels(&self, model: &str) -> Vec<&str> {
+        let id = if claude::is_default(model) { claude::DEFAULT_MODEL } else { model };
+        self.models.iter().find(|m| m.id == id).map_or_else(Vec::new, |m| m.effort_levels())
+    }
+
+    /// Saves `id` as the model. A saved effort that the new model doesn't offer is reset to Default.
+    pub fn model_patch(&self, id: String) -> ai::AiConfigPatch {
+        let keep = self.effort_levels(&id).contains(&self.cfg.effort.as_str());
+        ai::AiConfigPatch { model: Some(id), effort: (!keep).then(String::new), ..Default::default() }
+    }
+
+    /// What the user reads for a model id: the display name its provider gave, else the id itself.
+    pub fn model_label(&self, id: &str) -> String {
+        let claude = self.cfg.provider == Provider::ClaudeCode;
+        let id = if claude && claude::is_default(id) { claude::DEFAULT_MODEL } else { id };
+        match self.models.iter().find(|m| m.id == id).and_then(|m| m.label.clone()) {
+            Some(label) => label,
+            None if id.is_empty() => t("ai.noModel", &[]),
+            None if claude && id == claude::DEFAULT_MODEL => t("ai.claudeDefault", &[]),
+            None => id.to_string(),
+        }
+    }
+
     pub fn new(store: &cognotez_core::Store, window: &mut Window, cx: &mut Context<Workspace>) -> Self {
         let cfg = ai::get_config(store).unwrap_or_else(|_| ai::default_config());
         let open = store.setting_get("ui.companion").ok().flatten() == Some(serde_json::json!(true));
@@ -270,7 +346,8 @@ impl Ai {
         let line = |cx: &mut Context<Workspace>, window: &mut Window| cx.new(|cx| InputState::new(window, cx));
         let form = AiForm {
             base_url: line(cx, window),
-            model: line(cx, window),
+            model: cx.new(|cx| InputState::new(window, cx).placeholder(t("ai.settings.customModel", &[]))),
+            model_select: cx.new(|cx| SelectState::new(vec![], None, window, cx).searchable(true)),
             context: line(cx, window),
             searxng: line(cx, window),
             key: cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(t("ai.settings.keyPlaceholder", &[]))),
@@ -280,6 +357,7 @@ impl Ai {
             loading_models: false,
             testing: false,
             result: None,
+            claude: ClaudeUi::default(),
         };
         let mut subs = vec![cx.subscribe_in(&input, window, |ws, _, ev: &InputEvent, window, cx| match ev {
             InputEvent::PressEnter { shift: false, .. } => ws.send_chat(window, cx),
@@ -291,6 +369,7 @@ impl Ai {
             open,
             cfg,
             status: None,
+            limits: None,
             models: vec![],
             loaded: None,
             thread: vec![],
@@ -310,7 +389,7 @@ impl Ai {
 
     /// Does the model run on this computer?
     pub fn local(&self) -> bool {
-        self.status.as_ref().map_or_else(|| is_local_url(&self.cfg.base_url), |s| s.local)
+        self.status.as_ref().map_or_else(|| self.cfg.is_local(), |s| s.local)
     }
 
     pub fn busy(&self) -> bool {
@@ -321,6 +400,22 @@ impl Ai {
 impl Workspace {
     pub(crate) fn secrets(&mut self) -> &Secrets {
         self.secrets.get_or_insert_with(Secrets::system)
+    }
+
+    /// `ai::prepare` with the Claude Code CLI's whereabouts filled in.
+    fn prepare_ai(&mut self, req: AiRequest) -> anyhow::Result<AiJob> {
+        let secrets = self.secrets.get_or_insert_with(Secrets::system);
+        let mut job = ai::prepare(&self.store, secrets, req)?;
+        job.conn.claude = self.claude.clone();
+        Ok(job)
+    }
+
+    /// `ai::conn` with the same.
+    pub(crate) fn ai_conn(&mut self) -> anyhow::Result<AiConn> {
+        let secrets = self.secrets.get_or_insert_with(Secrets::system);
+        let mut conn = ai::conn(&self.store, secrets)?;
+        conn.claude = self.claude.clone();
+        Ok(conn)
     }
 
     pub(crate) fn api_key_name(&self) -> SecretName {
@@ -384,8 +479,7 @@ impl Workspace {
         let research = self.ai.research && !self.ai.cfg.searxng_url.is_empty();
         let mut chat = Chat { key: key.clone(), user: text.clone(), text: String::new(), error: None, research, running: true, run: None };
         let req = AiRequest { kind: TaskKind::Chat, note_id: key, text: note_text, input: Some(text), research };
-        let secrets = self.secrets.get_or_insert_with(Secrets::system);
-        match ai::prepare(&self.store, secrets, req) {
+        match self.prepare_ai(req) {
             Ok(job) => chat.run = Some(start(job, window, cx, |ws, msg, _, cx| ws.on_chat(msg, cx))),
             Err(e) => {
                 chat.running = false;
@@ -498,8 +592,7 @@ impl Workspace {
         let id = self.ai.seq;
         let mut q = Quick { id, doc_id: doc_id.clone(), text: String::new(), error: None, running: true, run: None };
         let req = AiRequest { kind, note_id: Some(doc_id), text, input: None, research: false };
-        let secrets = self.secrets.get_or_insert_with(Secrets::system);
-        match ai::prepare(&self.store, secrets, req) {
+        match self.prepare_ai(req) {
             Ok(job) => q.run = Some(start(job, window, cx, move |ws, msg, _, cx| ws.on_quick(id, msg, cx))),
             Err(e) => {
                 q.running = false;
@@ -624,8 +717,7 @@ impl Workspace {
         };
         let original = if kind == EditKind::Continue { String::new() } else { text.clone() };
         let req = AiRequest { kind: task, note_id: Some(doc_id.clone()), text, input, research: false };
-        let secrets = self.secrets.get_or_insert_with(Secrets::system);
-        let job = match ai::prepare(&self.store, secrets, req) {
+        let job = match self.prepare_ai(req) {
             Ok(j) => j,
             Err(e) => return toast(window, Notification::error(t("ai.error", &[("message", &e.to_string())])), cx),
         };
@@ -725,8 +817,7 @@ impl Workspace {
             return toast(window, Notification::info(t("ai.writeFirst", &[])), cx);
         }
         let req = AiRequest { kind: TaskKind::Tags, note_id: Some(doc_id.clone()), text, input: None, research: false };
-        let secrets = self.secrets.get_or_insert_with(Secrets::system);
-        match ai::prepare(&self.store, secrets, req) {
+        match self.prepare_ai(req) {
             Ok(job) => self.ai.tags_run = Some(start(job, window, cx, move |ws, msg, window, cx| ws.on_tags(&doc_id, msg, window, cx))),
             Err(e) => toast(window, Notification::error(t("ai.error", &[("message", &e.to_string())])), cx),
         }
@@ -773,8 +864,7 @@ impl Workspace {
 
     /// The server's models, for the settings suggestions and the palette's switcher.
     pub(crate) fn refresh_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let secrets = self.secrets.get_or_insert_with(Secrets::system);
-        let conn = match ai::conn(&self.store, secrets) {
+        let conn = match self.ai_conn() {
             Ok(c) => c,
             Err(e) => return toast(window, Notification::error(t("toast.error", &[("message", &e.to_string())])), cx),
         };
@@ -786,12 +876,13 @@ impl Workspace {
             this.update_in(cx, |ws, window, cx| {
                 ws.ai.form.loading_models = false;
                 match r {
-                    Ok(m) => ws.ai.models = m.into_iter().map(|m| m.id).collect(),
+                    Ok(m) => ws.ai.models = m,
                     Err(e) => {
                         ws.ai.models.clear();
                         toast(window, Notification::error(t("ai.modelsFailed", &[("message", &e.to_string())])), cx);
                     }
                 }
+                ws.sync_model_select(window, cx);
                 cx.notify();
             })
             .ok();
@@ -799,10 +890,12 @@ impl Workspace {
         .detach();
     }
 
+    /// Picks a model from a list: the Claude list's "default" entry is stored as no model at all.
     pub(crate) fn set_model(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.save_ai(ai::AiConfigPatch { model: Some(id.into()), ..Default::default() }, window, cx);
+        let id = self.ai.model_value(id);
+        self.save_ai(self.ai.model_patch(id.clone()), window, cx);
         if self.ai.cfg.model == id {
-            toast(window, Notification::success(t("ai.modelSet", &[("model", id)])), cx);
+            toast(window, Notification::success(t("ai.modelSet", &[("model", &self.ai.model_label(&id))])), cx);
         }
     }
 
@@ -810,6 +903,9 @@ impl Workspace {
     pub(crate) fn save_ai(&mut self, patch: ai::AiConfigPatch, window: &mut Window, cx: &mut Context<Self>) {
         match ai::set_config(&self.store, patch) {
             Ok(c) => {
+                if c.provider != self.ai.cfg.provider {
+                    self.ai.limits = None;
+                }
                 self.ai.cfg = c;
                 self.ai.status = None;
                 self.ai.form.result = None;
@@ -823,7 +919,23 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::{EditKind, delta_label, fit_result, paragraph, parse_tags};
+    use super::{EditKind, delta_label, fit_result, paragraph, parse_tags, usage_segments};
+    use cognotez_core::ai::claude::{LimitWindow, Limits};
+
+    #[test]
+    fn usage_reads_in_rounded_percent_and_flags_windows_that_are_not_allowed() {
+        let w = |name: &str, u: Option<f64>, status: &str, at: Option<i64>| LimitWindow { name: name.into(), utilization: u, resets_at: at, status: Some(status.into()) };
+        let l = Limits {
+            status: None,
+            resets_at: None,
+            windows: vec![w("five_hour", Some(0.054), "allowed", Some(1)), w("seven_day", Some(0.695), "allowed", None), w("none", None, "allowed", None), w("seven_day_opus", Some(1.0), "rejected", None)],
+        };
+        let s = usage_segments(&l);
+        assert_eq!(s, [("5-hour limit: 5% used".to_string(), false), ("Weekly: 70% used".to_string(), false), ("seven day opus: 100% used".to_string(), true)]);
+        let warn = Limits { windows: vec![w("five_hour", Some(0.9), "allowed_warning", Some(1795583400))], ..Default::default() };
+        let line = &usage_segments(&warn)[0];
+        assert!(line.1 && line.0.starts_with("5-hour limit: 90% used, resets ") && line.0.len() > 31, "{}", line.0);
+    }
 
     #[test]
     fn paragraph_is_the_blank_line_delimited_block() {

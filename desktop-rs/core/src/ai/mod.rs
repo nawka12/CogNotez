@@ -11,11 +11,14 @@
 //!   3. `finish(store, &job, &done)`              on the store thread: stores the chat exchange.
 //!
 //! `conn(store, secrets)` gives the same kind of Send snapshot for `models()` and `test()`.
+pub mod claude;
 pub mod client;
 pub mod prompts;
 pub mod research;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fake;
+#[cfg(test)]
+mod claude_tests;
 #[cfg(test)]
 mod tests;
 
@@ -47,10 +50,15 @@ pub enum Provider {
     Llamacpp,
     Openrouter,
     Custom,
+    /// Runs the user's installed Claude Code CLI (see `claude`). Rust-only: Electron v5 doesn't know this value, reads
+    /// the stored config as invalid and shows its own default provider; this app's choice returns when it's reselected.
+    #[serde(rename = "claude-code")]
+    ClaudeCode,
 }
 
 impl Provider {
-    pub const ALL: [Provider; 5] = [Provider::Ollama, Provider::Lmstudio, Provider::Llamacpp, Provider::Openrouter, Provider::Custom];
+    pub const ALL: [Provider; 6] =
+        [Provider::Ollama, Provider::Lmstudio, Provider::Llamacpp, Provider::Openrouter, Provider::Custom, Provider::ClaudeCode];
 
     fn parse(s: &str) -> Result<Provider> {
         serde_json::from_value(Value::String(s.into())).map_err(|_| invalid("unknown provider"))
@@ -63,8 +71,20 @@ impl Provider {
             Provider::Lmstudio => Some("http://localhost:1234/v1"),
             Provider::Llamacpp => Some("http://localhost:8080/v1"),
             Provider::Openrouter => Some("https://openrouter.ai/api/v1"),
-            Provider::Custom => None,
+            Provider::Custom | Provider::ClaudeCode => None,
         }
+    }
+
+    /// Context window a fresh choice of this provider starts with, when it differs from the current one.
+    fn context_preset(self) -> Option<i64> {
+        (self == Provider::ClaudeCode).then_some(200_000)
+    }
+}
+
+impl AiConfig {
+    /// Does the text stay on this computer? Never for Claude Code: the CLI sends it to Anthropic.
+    pub fn is_local(&self) -> bool {
+        self.provider != Provider::ClaudeCode && client::is_local_url(&self.base_url)
     }
 }
 
@@ -79,7 +99,13 @@ pub struct AiConfig {
     pub context_tokens: i64,
     /// Empty = research mode unavailable.
     pub searxng_url: String,
+    /// Claude Code only: one of `EFFORT_LEVELS`, or empty for the CLI's default (no `--effort`).
+    #[serde(default)]
+    pub effort: String,
 }
+
+/// The levels `claude --effort` takes, lowest first.
+pub const EFFORT_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 /// v5's `Partial<AiConfig>`: only the fields that are set change.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -90,6 +116,7 @@ pub struct AiConfigPatch {
     pub model: Option<String>,
     pub context_tokens: Option<i64>,
     pub searxng_url: Option<String>,
+    pub effort: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,9 +159,37 @@ pub struct AiMessage {
     pub created_at: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// One entry of a provider's model list. `id` is what the config stores and the request sends; the rest is for display.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AiModel {
     pub id: String,
+    /// "Opus 4.8"
+    pub label: Option<String>,
+    /// "For complex work and everyday tasks"
+    pub description: Option<String>,
+    /// Claude Code: whether `--effort` applies to this model.
+    pub supports_effort: Option<bool>,
+    /// Claude Code: the `--effort` levels this model takes (a subset of `EFFORT_LEVELS`).
+    pub supported_effort_levels: Option<Vec<String>>,
+}
+
+impl AiModel {
+    pub fn new(id: impl Into<String>) -> Self {
+        AiModel { id: id.into(), ..Default::default() }
+    }
+
+    /// The effort levels to offer for this model: none unless it supports effort. A model that
+    /// supports effort but names no levels gets all of them.
+    pub fn effort_levels(&self) -> Vec<&str> {
+        if self.supports_effort != Some(true) {
+            return vec![];
+        }
+        match &self.supported_effort_levels {
+            Some(levels) => EFFORT_LEVELS.into_iter().filter(|l| levels.iter().any(|m| m == l)).collect(),
+            None => EFFORT_LEVELS.to_vec(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -150,10 +205,12 @@ pub struct AiStatus {
 }
 
 /// v5's `done` event.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct AiDone {
     pub text: String,
     pub model: String,
+    /// Claude Code only: the 5-hour and weekly usage the CLI reported with this reply.
+    pub limits: Option<claude::Limits>,
 }
 
 // ---- config -------------------------------------------------------------------------------
@@ -165,6 +222,7 @@ pub fn default_config() -> AiConfig {
         model: String::new(),
         context_tokens: 8192,
         searxng_url: String::new(),
+        effort: String::new(),
     }
 }
 
@@ -194,6 +252,14 @@ fn model(v: &str) -> Result<String> {
     Ok(s.to_string())
 }
 
+fn effort(v: &str) -> Result<String> {
+    let s = v.trim();
+    if !s.is_empty() && !EFFORT_LEVELS.contains(&s) {
+        return Err(invalid(format!("effort must be one of {} or empty", EFFORT_LEVELS.join(", "))));
+    }
+    Ok(s.to_string())
+}
+
 fn context_tokens(n: i64) -> Result<i64> {
     if !(1024..=262_144).contains(&n) {
         return Err(invalid("contextTokens must be an integer from 1024 to 262144"));
@@ -219,6 +285,7 @@ fn sanitize(raw: &Map<String, Value>) -> AiConfig {
         model: str_of("model").and_then(|s| model(s).ok()).unwrap_or(d.model),
         context_tokens: raw.get("contextTokens").and_then(as_integer).and_then(|n| context_tokens(n).ok()).unwrap_or(d.context_tokens),
         searxng_url: str_of("searxngUrl").and_then(|s| http_url(s, "searxngUrl", true).ok()).unwrap_or(d.searxng_url),
+        effort: str_of("effort").and_then(|s| effort(s).ok()).unwrap_or(d.effort),
     }
 }
 
@@ -286,9 +353,19 @@ pub fn set_config(store: &Store, patch: AiConfigPatch) -> Result<AiConfig> {
     }
     if let Some(n) = patch.context_tokens {
         next.context_tokens = context_tokens(n)?;
+    } else if next.provider != cur.provider {
+        // Claude's window is far bigger than a local model's default; leaving Claude restores that default.
+        if let Some(n) = next.provider.context_preset() {
+            next.context_tokens = n;
+        } else if cur.provider.context_preset() == Some(cur.context_tokens) {
+            next.context_tokens = default_config().context_tokens;
+        }
     }
     if let Some(u) = &patch.searxng_url {
         next.searxng_url = http_url(u, "searxngUrl", true)?;
+    }
+    if let Some(e) = &patch.effort {
+        next.effort = effort(e)?;
     }
     save_config(store, &next)?;
     Ok(next)
@@ -296,6 +373,9 @@ pub fn set_config(store: &Store, patch: AiConfigPatch) -> Result<AiConfig> {
 
 /// Openrouter has its own key; every other provider uses the generic one, if set.
 fn key_for(secrets: &Secrets, cfg: &AiConfig) -> Option<String> {
+    if cfg.provider == Provider::ClaudeCode {
+        return None; // the CLI signs in by itself
+    }
     let name = if cfg.provider == Provider::Openrouter { SecretName::OpenrouterApiKey } else { SecretName::AiApiKey };
     secrets.get(name).ok().flatten()
 }
@@ -391,20 +471,28 @@ fn check_note(store: &Store, note_id: Option<&str>) -> Result<()> {
 pub struct AiConn {
     pub cfg: AiConfig,
     key: Option<String>,
+    /// Where `claude` is and where it runs. The app sets it from its data folder; tests point `bin` at a fake script.
+    pub claude: claude::ClaudeEnv,
 }
 
 pub fn conn(store: &Store, secrets: &Secrets) -> Result<AiConn> {
     let cfg = get_config(store)?;
     let key = key_for(secrets, &cfg);
-    Ok(AiConn { cfg, key })
+    Ok(AiConn { cfg, key, claude: claude::ClaudeEnv::default() })
 }
 
 impl AiConn {
     pub fn models(&self) -> Result<Vec<AiModel>, AiError> {
-        Ok(client::list_models(&self.cfg, self.key.as_deref())?.into_iter().map(|id| AiModel { id }).collect())
+        if self.cfg.provider == Provider::ClaudeCode {
+            return claude::models(&self.claude);
+        }
+        Ok(client::list_models(&self.cfg, self.key.as_deref())?.into_iter().map(AiModel::new).collect())
     }
 
     pub fn test(&self) -> AiStatus {
+        if self.cfg.provider == Provider::ClaudeCode {
+            return claude::test(&self.cfg, &self.claude);
+        }
         client::test_connection(&self.cfg, self.key.as_deref())
     }
 }
@@ -474,11 +562,20 @@ impl AiJob {
             text.push_str(d);
             on_chunk(d);
         };
+        if cfg.provider == Provider::ClaudeCode {
+            let (system, input) = (&built.instructions, claude::stdin_for(built));
+            let r = claude::run(&self.conn.claude, &cfg.model, &cfg.effort, system, &input, cancel, self.timeouts, &mut each)?;
+            if text.trim().is_empty() {
+                return Err(AiError::Msg("The model returned an empty reply.".into()));
+            }
+            let model = if r.model.is_empty() { cfg.model.clone() } else { r.model };
+            return Ok(AiDone { text, model, limits: r.limits });
+        }
         client::stream_chat(cfg, self.conn.key.as_deref(), &built.messages, built.temperature, cancel, self.timeouts, &mut each)?;
         if text.trim().is_empty() {
             return Err(AiError::Msg("The model returned an empty reply.".into()));
         }
-        Ok(AiDone { text, model: cfg.model.clone() })
+        Ok(AiDone { text, model: cfg.model.clone(), limits: None })
     }
 }
 

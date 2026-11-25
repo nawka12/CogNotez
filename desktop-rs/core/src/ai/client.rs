@@ -68,6 +68,7 @@ impl Provider {
             Provider::Llamacpp => "llama.cpp",
             Provider::Openrouter => "OpenRouter",
             Provider::Custom => "the server",
+            Provider::ClaudeCode => "Claude Code",
         }
     }
 }

@@ -141,12 +141,15 @@ impl Workspace {
         let words: Vec<String> = self.palette.query.to_lowercase().split_whitespace().map(String::from).collect();
         let item = |group: &str, label: String, cmd: Cmd| Item { group: t(group, &[]), label, hint: String::new(), checked: false, cmd };
         if self.palette.sub == Some(Sub::Models) {
-            let current = &self.ai.cfg.model;
-            return self
-                .ai
+            let ai = &self.ai;
+            let current = ai.model_key();
+            return ai
                 .models
                 .iter()
-                .map(|m| Item { hint: if m == current { t("palette.current", &[]) } else { String::new() }, ..item("palette.models", m.clone(), Cmd::Model(m.clone())) })
+                .map(|m| {
+                    let hint = if m.id == current { t("palette.current", &[]) } else { m.description.clone().unwrap_or_default() };
+                    Item { hint, ..item("palette.models", ai.model_label(&m.id), Cmd::Model(m.id.clone())) }
+                })
                 .filter(|it| matches(it, &words))
                 .collect();
         }

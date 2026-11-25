@@ -131,6 +131,10 @@ fn defang(s: &str, tag: &str) -> String {
 #[derive(Debug)]
 pub struct Built {
     pub messages: Vec<ChatMessage>,
+    /// The instructions alone: `messages[0]` without the user's data (the note), which is `context`. The Claude Code
+    /// provider passes this in argv and the rest through stdin.
+    pub instructions: String,
+    pub context: String,
     pub temperature: f64,
     pub truncated: bool,
 }
@@ -188,10 +192,11 @@ pub fn build(b: BuildInput) -> Result<Built> {
         if truncated {
             parts.push(NOTICE.to_string());
         }
+        let (instructions, context) = (parts[0].clone(), parts[1..].join("\n\n"));
         let mut messages = vec![msg(Role::System, parts.join("\n\n"))];
         messages.extend(kept);
         messages.push(msg(Role::User, user));
-        return Ok(Built { messages, temperature: task.temperature, truncated });
+        return Ok(Built { messages, instructions, context, temperature: task.temperature, truncated });
     }
 
     if req.text.trim().is_empty() {
@@ -219,6 +224,8 @@ pub fn build(b: BuildInput) -> Result<Built> {
     }
     let sys = if truncated { format!("{}\n\n{NOTICE}", task.system) } else { task.system };
     Ok(Built {
+        instructions: sys.clone(),
+        context: String::new(),
         messages: vec![msg(Role::System, sys), msg(Role::User, user_prompt(req.kind, &text, input))],
         temperature: task.temperature,
         truncated,

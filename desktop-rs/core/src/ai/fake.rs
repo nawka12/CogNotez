@@ -288,3 +288,136 @@ pub fn stalling_server() -> u16 {
     });
     port
 }
+
+// ---- a fake `claude` CLI ----------------------------------------------------------------------
+
+/// A shell script that stands in for the Claude Code CLI, in a folder of its own. Nothing here runs the real binary or
+/// touches the network. `run` mode prints `run.jsonl`, `auth status` prints `status.json`, and the script records what it
+/// was given: its arguments (NUL-separated), its stdin, its environment and its pid.
+pub struct FakeClaude {
+    pub dir: std::path::PathBuf,
+}
+
+impl Default for FakeClaude {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl FakeClaude {
+    pub fn new() -> FakeClaude {
+        use std::sync::atomic::AtomicUsize;
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!("cognotez-fake-claude-{}-{}", std::process::id(), N.fetch_add(1, SeqCst)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = r#"#!/bin/sh
+D=$(dirname "$0")
+if [ "$1" = auth ]; then
+  printf '%s\0' "$@" > "$D/auth-args.bin"
+  env > "$D/auth-env.txt"
+  case "$2" in
+    status) cat "$D/status.json" 2>/dev/null; exit "$(cat "$D/status.code" 2>/dev/null || echo 0)" ;;
+    login) cat "$D/login.txt" 2>/dev/null; exec sleep 30 ;;
+    logout) [ -f "$D/logout-fails" ] && { echo "logout failed" >&2; exit 1; }; echo '{"loggedIn":false,"authMethod":"none"}' > "$D/status.json"; echo "Logged out"; exit 0 ;;
+  esac
+  exit 0
+fi
+printf '%s\0' "$@" > "$D/args.bin"
+pwd > "$D/cwd.txt"
+env > "$D/env.txt"
+echo $$ > "$D/pid.txt"
+case " $* " in *" --input-format "*)
+  # The model list: reads the one request line, answers with models.jsonl (its @ID@ is the request id) and stays up.
+  read -r L
+  printf '%s\n' "$L" > "$D/init-stdin.txt"
+  if [ -f "$D/hang" ]; then exec sleep 30; fi
+  [ -f "$D/models.jsonl" ] || exit 0
+  ID=$(printf '%s' "$L" | sed 's/.*"request_id":"\([^"]*\)".*/\1/')
+  sed "s/@ID@/$ID/" "$D/models.jsonl"
+  exec sleep 30 ;;
+esac
+cat > "$D/stdin.txt"
+cat "$D/run.jsonl" 2>/dev/null
+[ -f "$D/hang" ] && exec sleep 30
+exit "$(cat "$D/run.code" 2>/dev/null || echo 0)"
+"#;
+        let bin = dir.join("claude");
+        std::fs::write(&bin, script).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        FakeClaude { dir }
+    }
+
+    pub fn bin(&self) -> std::path::PathBuf {
+        self.dir.join("claude")
+    }
+
+    /// An env for it whose working folder is also inside the fake's folder.
+    pub fn env(&self) -> super::claude::ClaudeEnv {
+        super::claude::ClaudeEnv { bin: Some(self.bin()), dir: self.dir.join("cwd") }
+    }
+
+    pub fn set(&self, file: &str, content: &str) -> &Self {
+        std::fs::write(self.dir.join(file), content).unwrap();
+        self
+    }
+
+    /// The stream a successful run prints: init, `chunks` as text deltas, an assistant message, the limits, the result.
+    pub fn reply(&self, model: &str, chunks: &[&str]) -> &Self {
+        let mut lines = vec![json!({"type": "system", "subtype": "init", "model": model}).to_string()];
+        for c in chunks {
+            lines.push(json!({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": c}}}).to_string());
+        }
+        let all = chunks.concat();
+        lines.push(json!({"type": "assistant", "message": {"content": [{"type": "text", "text": all}]}}).to_string());
+        lines.push(
+            json!({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "resetsAt": 1795583400, "rateLimitType": "five_hour",
+                "overageStatus": "rejected", "isUsingOverage": false, "unifiedWindows": {
+                    "five_hour": {"utilization": 0.05, "resetsAt": 1795583400, "status": "allowed"},
+                    "seven_day": {"utilization": 0.69, "resetsAt": 1795827600, "status": "allowed"}}}})
+            .to_string(),
+        );
+        lines.push(json!({"type": "result", "subtype": "success", "is_error": false, "result": all}).to_string());
+        self.set("run.jsonl", &(lines.join("\n") + "\n"))
+    }
+
+    /// What `initialize` answers with: an unrelated line first, then the success response carrying `models`.
+    pub fn models(&self, models: Value) -> &Self {
+        let noise = json!({"type": "system", "subtype": "hook_started"});
+        let ok = json!({"type": "control_response", "response": {"subtype": "success", "request_id": "@ID@", "response": {"commands": [], "models": models}}});
+        self.set("models.jsonl", &format!("{noise}\n{ok}\n"))
+    }
+
+    pub fn status(&self, json: &str) -> &Self {
+        self.set("status.json", json)
+    }
+
+    pub fn args(&self) -> Vec<String> {
+        let raw = std::fs::read_to_string(self.dir.join("args.bin")).unwrap_or_default();
+        raw.split('\0').map(String::from).collect::<Vec<_>>().into_iter().rev().skip(1).rev().collect()
+    }
+
+    pub fn read(&self, file: &str) -> String {
+        std::fs::read_to_string(self.dir.join(file)).unwrap_or_default()
+    }
+}
+
+/// A model list shaped like the CLI's: the default entry, an alias, and full ids.
+pub fn sample_models() -> Value {
+    json!([
+        {"value": "default", "displayName": "Default (recommended)", "description": "Opus 5.5 · Best for everyday, complex tasks", "supportsEffort": true},
+        {"value": "opus", "resolvedModel": "claude-opus-5-5", "displayName": "Opus 5.5", "description": "For complex work and everyday tasks", "supportsEffort": true, "supportedEffortLevels": ["low", "high"]},
+        {"value": "claude-opus-4-8", "displayName": "Opus 4.8", "description": "Previous Opus"},
+        {"value": "claude-sonnet-4-6", "displayName": "Sonnet 4.6"},
+        {"value": "claude-fable-5-1", "displayName": "Fable 5.1", "description": "Fast and light"}
+    ])
+}
+
+impl Drop for FakeClaude {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
