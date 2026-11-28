@@ -1,6 +1,6 @@
 <script lang="ts">
   import { t } from '../i18n'
-  import { ai, openModelList } from '../state/ai.svelte'
+  import { ai, modelLabel, openModelList } from '../state/ai.svelte'
   import { syncChip } from '../lib/syncChip'
   import { openSyncSettings, sync } from '../state/sync.svelte'
   import { openAboutSettings, updates } from '../state/updates.svelte'
@@ -31,9 +31,9 @@
   {#if doc && !doc.sealed}<span>{t('meta.words', { n: doc.words })}</span>{/if}
   {#if ai.working > 0}<span class="working" role="status"><span class="spin"></span>{t('ai.working')}</span>{/if}
   <span class="grow"></span>
-  {#if ai.config?.model}
+  {#if ai.config?.model || ai.config?.provider === 'claude-code'}
     <button class="wide" onclick={openModelList} title={t('ai.switchModel')}>
-      {t(ai.local ? 'ai.chip.local' : 'ai.chip.remote', { model: ai.config.model })}
+      {t(ai.local ? 'ai.chip.local' : 'ai.chip.remote', { model: modelLabel(ai.config.model) })}
     </button>
   {/if}
   <button onclick={cycleTheme} title={t('theme.cycle')}>{t('theme.label', { name: themeLabel })}</button>
