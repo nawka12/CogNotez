@@ -1,6 +1,6 @@
 # v5 status / handoff
 
-*Updated 2026-10-13, about 13:40 WIB. The branch is `v5`; code lives in `desktop-v5/`. v4 in `desktop/` is untouched.*
+*Updated 2026-11-28. The branch is `v5`; code lives in `desktop-v5/`. v4 in `desktop/` is untouched.*
 
 ## Done (committed)
 | Commit | Milestone |
@@ -49,6 +49,11 @@ The AppImage at `desktop-v5/dist/` is rebuilt at M5.
 - **Note width:** Settings → Editor: Narrow (old 560 px), Wide (default), Full.
 - **Sync:** live progress (status bar, Settings, dev terminal) and 30 s+ timeouts on every Drive request; an actionable message when encryption is asked for on an existing plain location.
 - **Fixes:** the app no longer shifts up after clicking the status-bar sync chip (`overflow: clip` on the shell); long words wrap in rendered Markdown.
+
+## Ported back from the Rust port (2026-11-28)
+The Rust + GPUI port (branch `v5-gpui`, `desktop-rs/`) is on hold; Electron stays the v5 desktop app. Its new features are now here:
+- **Claude (subscription) provider** (`src/main/ai/claude.ts`, commit `4fc4439`): runs the user's own Claude Code CLI with `--safe-mode`, no tools and no saved session; note text goes on stdin only; it runs in `<userData>/claude-cwd` (0700). Sign in/out through `claude auth`, the model list through the CLI's `initialize` request (costs no usage), effort levels limited to what each model supports, 5-hour/weekly usage under the Companion. It stores the same `sys.ai_config` shape as the Rust build (`"claude-code"`, `effort`). `COGNOTEZ_CLAUDE_BIN` works only in unpackaged runs; tests use `tests/fixtures/fake-claude.ts`.
+- **Palette:** "Sync now" (while sync is set up and unlocked) and "Sync settings" (commit `c29cb55`).
 
 ## Acceptance run on the packaged AppImage (2026-10-13)
 On scratch copies of the real data, launched like a user (sandbox on, no `--no-sandbox`):
