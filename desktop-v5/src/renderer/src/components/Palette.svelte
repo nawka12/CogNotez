@@ -4,7 +4,7 @@
   import { t } from '../i18n'
   import type { Key } from '../i18n'
   import { filterItems } from '../lib/palette'
-  import { ai, loadModels, setModel, toggleCompanion } from '../state/ai.svelte'
+  import { ai, loadModels, modelKey, modelLabel, setModel, toggleCompanion } from '../state/ai.svelte'
   import { aiReady, askEdit, suggestTags } from '../state/aiedit.svelte'
   import { askClearHistory, runQuick } from '../state/companion.svelte'
   import { askPassword, askRemoveLock, createNote, lockNow, togglePin, trashNote } from '../state/actions'
@@ -141,8 +141,8 @@
     return ai.models.map((m) => ({
       id: `model-${m.id}`,
       group: t('palette.models'),
-      label: m.id,
-      hint: m.id === ai.config?.model ? t('palette.current') : '',
+      label: modelLabel(m.id),
+      hint: m.id === modelKey() ? t('palette.current') : (m.description ?? ''),
       run: () => void setModel(m.id)
     }))
   }

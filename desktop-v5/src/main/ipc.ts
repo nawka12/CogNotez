@@ -155,6 +155,12 @@ function registerAiIpc(ai: Ai): void {
   handleFrom('ai:abort', (wc, requestId) => ai.abort(g.id(requestId), wc))
   handle('ai:thread', (noteId) => ai.thread(noteId === null ? null : g.id(noteId)))
   handle('ai:clearThread', (noteId) => ai.clearThread(noteId === null ? null : g.id(noteId)))
+  // The user's own Claude Code CLI. None of these take an argument: there is nothing from the renderer to run.
+  handle('ai:claude:status', () => ai.claude.status())
+  handle('ai:claude:login', () => ai.claude.login())
+  handle('ai:claude:loginState', () => ai.claude.loginState())
+  handle('ai:claude:cancelLogin', () => ai.claude.cancelLogin())
+  handle('ai:claude:logout', () => ai.claude.logout())
 }
 
 // ---- backups, export, file import, app info ------------------------------------------------

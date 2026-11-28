@@ -1,3 +1,5 @@
+import { EFFORT_LEVELS } from '../../../shared/api'
+import type { AiLimits, AiModel } from '../../../shared/api'
 import { t } from '../i18n'
 import type { Key } from '../i18n'
 import { mergeTags } from './tags'
@@ -16,6 +18,7 @@ export function isLocalUrl(url: string): boolean {
 /** Who gets the text: a friendly name for OpenRouter, otherwise the server's host name. */
 export function remoteName(provider: string, baseUrl: string): string {
   if (provider === 'openrouter') return 'OpenRouter'
+  if (provider === 'claude-code') return 'Anthropic'
   try {
     return new URL(baseUrl).hostname
   } catch {
@@ -27,6 +30,42 @@ export function remoteName(provider: string, baseUrl: string): string {
 export function hintKeys(remote: boolean, research: boolean): Key[] {
   const where: Key[] = remote ? ['ai.hint.remote'] : research ? [] : ['ai.hint.local']
   return research ? [...where, 'ai.hint.research'] : where
+}
+
+/** The effort levels to offer for a model: none unless it supports effort. A model that supports effort but names no levels gets all of them. */
+export function effortLevels(model: AiModel | undefined): string[] {
+  if (model?.supportsEffort !== true) return []
+  const own = model.supportedEffortLevels
+  return own ? EFFORT_LEVELS.filter((l) => own.includes(l)) : [...EFFORT_LEVELS]
+}
+
+/** "pro" -> "Pro". */
+export const planName = (plan: string): string => plan.charAt(0).toUpperCase() + plan.slice(1)
+
+/** "14:30" when it's today, otherwise "Tue 26 Nov, 14:30": local time, in the user's language. */
+export function resetTime(ts: number): string {
+  const d = new Date(ts * 1000)
+  if (Number.isNaN(d.getTime())) return ''
+  const hm: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit' }
+  return d.toDateString() === new Date().toDateString()
+    ? d.toLocaleTimeString([], hm)
+    : d.toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', ...hm })
+}
+
+/** "5-hour limit: 5% used", "Weekly: 70% used"...: one per window the CLI reported (those without a number are skipped).
+ *  `warn` marks a window that isn't plainly "allowed"; it also carries its reset time. */
+export function usageSegments(l: AiLimits): { text: string; warn: boolean }[] {
+  return l.windows.flatMap((w) => {
+    if (w.utilization === undefined) return []
+    const pct = Math.round(w.utilization * 100)
+    const text =
+      w.name === 'five_hour' ? t('ai.limit.five_hour', { pct })
+      : w.name === 'seven_day' ? t('ai.limit.seven_day', { pct })
+      : t('ai.limit.other', { name: w.name.replaceAll('_', ' '), pct })
+    const warn = w.status !== undefined && w.status !== 'allowed'
+    const when = warn && w.resetsAt !== undefined ? resetTime(w.resetsAt) : ''
+    return [{ text: when ? t('ai.limit.resets', { line: text, when }) : text, warn }]
+  })
 }
 
 export const wordDelta = (before: string, after: string): number => countWords(after) - countWords(before)

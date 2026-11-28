@@ -36,7 +36,7 @@ function setup(secrets: Record<string, string> = {}) {
 describe('config', () => {
   it('defaults when nothing is stored, and persists under sys.ai_config', () => {
     const { ai, store } = setup()
-    expect(ai.getConfig()).toEqual({ provider: 'ollama', baseUrl: 'http://localhost:11434', model: '', contextTokens: 8192, searxngUrl: '' })
+    expect(ai.getConfig()).toEqual({ provider: 'ollama', baseUrl: 'http://localhost:11434', model: '', contextTokens: 8192, searxngUrl: '', effort: '' })
     expect(store.settings.get('sys.ai_config')).toMatchObject({ provider: 'ollama' })
   })
 
@@ -46,7 +46,7 @@ describe('config', () => {
       ai_backend: 'ollama', ollama_endpoint: 'http://192.168.1.9:11434/', ollama_model: 'llama3', openrouter_model: 'x/y',
       searxng_url: 'http://localhost:8888', searxng_enabled: 'true'
     })
-    expect(ai.getConfig()).toEqual({ provider: 'ollama', baseUrl: 'http://192.168.1.9:11434', model: 'llama3', contextTokens: 8192, searxngUrl: 'http://localhost:8888' })
+    expect(ai.getConfig()).toEqual({ provider: 'ollama', baseUrl: 'http://192.168.1.9:11434', model: 'llama3', contextTokens: 8192, searxngUrl: 'http://localhost:8888', effort: '' })
     const b = setup()
     b.store.settings.set('import.v4_settings', { ai_backend: 'openrouter', openrouter_model: 'a/b', searxng_url: 'http://s', searxng_enabled: 'false' })
     expect(b.ai.getConfig()).toMatchObject({ provider: 'openrouter', baseUrl: 'https://openrouter.ai/api/v1', model: 'a/b', searxngUrl: '' })
@@ -89,7 +89,7 @@ describe('config', () => {
   it('survives a corrupt stored value field by field', () => {
     const { store } = setup()
     store.settings.set('sys.ai_config', { provider: 'ollama', baseUrl: 'javascript:1', model: 7, contextTokens: 5 })
-    expect(createConfig(store.settings).getConfig()).toEqual({ provider: 'ollama', baseUrl: 'http://localhost:11434', model: '', contextTokens: 8192, searxngUrl: '' })
+    expect(createConfig(store.settings).getConfig()).toEqual({ provider: 'ollama', baseUrl: 'http://localhost:11434', model: '', contextTokens: 8192, searxngUrl: '', effort: '' })
   })
 })
 

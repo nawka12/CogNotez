@@ -69,7 +69,14 @@ const api: Api = {
     run: (req) => call('ai:run', req),
     abort: (requestId) => call('ai:abort', requestId),
     thread: (noteId) => call('ai:thread', noteId),
-    clearThread: (noteId) => call('ai:clearThread', noteId)
+    clearThread: (noteId) => call('ai:clearThread', noteId),
+    claude: {
+      status: () => call('ai:claude:status'),
+      login: () => call('ai:claude:login'),
+      loginState: () => call('ai:claude:loginState'),
+      cancelLogin: () => call('ai:claude:cancelLogin'),
+      logout: () => call('ai:claude:logout')
+    }
   },
   sync: {
     status: () => call('sync:status'),

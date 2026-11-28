@@ -1,12 +1,14 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
-  import type { AiProvider, AiStatus, SecretName } from '../../../shared/api'
+  import { onDestroy, onMount } from 'svelte'
+  import type { AiProvider, AiStatus, ClaudeAuth, ClaudeLoginState, SecretName } from '../../../shared/api'
   import { t } from '../i18n'
-  import { ai, loadAiConfig, loadModels, patchAiConfig } from '../state/ai.svelte'
+  import type { Key } from '../i18n'
+  import { effortLevels, planName } from '../lib/aiText'
+  import { ai, loadAiConfig, loadModels, modelKey, modelLabel, modelPatch, modelValue, patchAiConfig } from '../state/ai.svelte'
   import { errorText, showToast } from '../state/ui.svelte'
   import Icon from './Icon.svelte'
 
-  const providers: AiProvider[] = ['ollama', 'lmstudio', 'llamacpp', 'openrouter', 'custom']
+  const providers: AiProvider[] = ['ollama', 'lmstudio', 'llamacpp', 'openrouter', 'custom', 'claude-code']
 
   let baseUrl = $state('')
   let model = $state('')
@@ -21,6 +23,10 @@
   let loadingModels = $state(false)
 
   const cfg = $derived(ai.config)
+  const claude = $derived(cfg?.provider === 'claude-code')
+  const picked = $derived(ai.models.find((m) => m.id === modelKey()))
+  /** Only the levels the selected model takes. */
+  const levels = $derived(effortLevels(picked))
   const secret = $derived<SecretName>(cfg?.provider === 'openrouter' ? 'openrouter_api_key' : 'ai_api_key')
 
   /** Copies the saved config into the form fields (after load, provider change, or a failed save). */
@@ -74,6 +80,74 @@
     loadingModels = false
   }
 
+  // ---- Claude account: `claude auth ...` through main; nothing here touches Claude's own files ----
+  let auth = $state.raw<ClaudeAuth | null>(null) // null = checking
+  let login = $state.raw<ClaudeLoginState | null>(null) // set while the browser sign-in waits
+  let loginFailed = $state(false)
+  let signingOut = $state(false)
+  let poll: ReturnType<typeof setInterval> | undefined
+  const stopPoll = (): void => clearInterval(poll)
+  onDestroy(stopPoll)
+
+  async function checkAuth(): Promise<void> {
+    try {
+      auth = await window.api.ai.claude.status()
+    } catch {
+      auth = { installed: true, loggedIn: false }
+    }
+  }
+  async function loginTick(): Promise<void> {
+    const s = await window.api.ai.claude.loginState().catch((): ClaudeLoginState => ({ state: 'failed', url: null }))
+    if (s.state === 'waiting') {
+      login = s
+      return
+    }
+    stopPoll()
+    login = null
+    loginFailed = s.state === 'failed'
+    await checkAuth()
+    loadModels().catch(() => undefined) // signed in now: the model list works
+  }
+  function watchLogin(): void {
+    stopPoll()
+    poll = setInterval(() => void loginTick(), 500)
+  }
+  async function signIn(): Promise<void> {
+    loginFailed = false
+    try {
+      await window.api.ai.claude.login()
+    } catch (e) {
+      return void showToast(t('toast.error', { message: errorText(e) }))
+    }
+    login = { state: 'waiting', url: null }
+    watchLogin()
+  }
+  async function cancelLogin(): Promise<void> {
+    stopPoll()
+    login = null
+    await window.api.ai.claude.cancelLogin().catch(() => undefined)
+  }
+  async function signOut(): Promise<void> {
+    signingOut = true
+    try {
+      await window.api.ai.claude.logout()
+    } catch (e) {
+      showToast(t('toast.error', { message: errorText(e) }))
+    }
+    signingOut = false
+    await checkAuth()
+  }
+  // Choosing Claude (or opening Settings with it chosen): who is signed in, and pick up a sign-in already under way.
+  $effect(() => {
+    if (!claude) return
+    void checkAuth()
+    window.api.ai.claude.loginState().then((s) => {
+      if (s.state !== 'waiting') return
+      login = s
+      watchLogin()
+    }).catch(() => undefined)
+  })
+
   async function saveKey(): Promise<void> {
     const v = keyInput.trim()
     if (!v) return
@@ -115,22 +189,64 @@
   {:else}
     <div class="row">
       <label class="lab" for="ai-provider">{t('ai.settings.provider')}</label>
-      <select id="ai-provider" value={cfg.provider} onchange={(e) => void save({ provider: e.currentTarget.value as AiProvider, model: '' })}>
+      <select id="ai-provider" value={cfg.provider} onchange={(e) => void save({ provider: e.currentTarget.value as AiProvider, model: '', effort: '' })}>
         {#each providers as p (p)}<option value={p}>{t(`ai.provider.${p}`)}</option>{/each}
       </select>
     </div>
+    {#if claude}
+      <div class="row">
+        <span class="lab">{t('ai.settings.account')}</span>
+        <span class="grp acct" role="status">
+          {#if login}
+            <span>{t('ai.claude.waiting')}</span>
+            {#if login.url}<a href={login.url} target="_blank" rel="noreferrer">{t('ai.claude.openLink')}</a>{/if}
+            <button class="btn" onclick={() => void cancelLogin()}>{t('confirm.cancel')}</button>
+          {:else if !auth}
+            <span class="muted">{t('ai.claude.checking')}</span>
+          {:else if !auth.installed}
+            <span class="bad">{t('ai.claude.notInstalled')}</span>
+            <a href="https://claude.com/claude-code" target="_blank" rel="noreferrer">{t('ai.claude.install')}</a>
+          {:else if auth.loggedIn}
+            <span class="ok">{auth.plan ? t('ai.claude.signedIn', { who: auth.email ?? 'Claude', plan: planName(auth.plan) }) : t('ai.claude.signedInNoPlan', { who: auth.email ?? 'Claude' })}</span>
+            <button class="btn danger" disabled={signingOut} onclick={() => void signOut()}>{t('ai.claude.signOut')}</button>
+          {:else}
+            {#if loginFailed}<span class="bad">{t('ai.claude.loginFailed')}</span>{/if}
+            <button class="btn" onclick={() => void signIn()}>{t('ai.claude.signIn')}</button>
+          {/if}
+        </span>
+      </div>
+    {:else}
     <div class="row">
       <label class="lab" for="ai-url">{t('ai.settings.baseUrl')}</label>
       <input id="ai-url" class="wide" type="text" spellcheck="false" bind:value={baseUrl} onchange={() => void save({ baseUrl: baseUrl.trim() })} />
     </div>
+    {/if}
     <div class="row">
       <label class="lab" for="ai-model">{t('ai.settings.model')}</label>
       <span class="grp">
+        {#if claude}
+          <select id="ai-model" value={modelKey()} onchange={(e) => void save(modelPatch(modelValue(e.currentTarget.value)))}>
+            {#if !picked}<option value={modelKey()}>{modelLabel(modelKey())}</option>{/if}
+            {#each ai.models as m (m.id)}<option value={m.id} title={m.description}>{modelLabel(m.id)}</option>{/each}
+          </select>
+        {:else}
         <input id="ai-model" class="wide" type="text" spellcheck="false" list="ai-models" bind:value={model} onchange={() => void save({ model: model.trim() })} onfocus={() => !ai.models.length && void loadModels().catch(() => undefined)} />
-        <datalist id="ai-models">{#each ai.models as m (m.id)}<option value={m.id}></option>{/each}</datalist>
+        <datalist id="ai-models">{#each ai.models as m (m.id)}<option value={m.id}>{m.label ?? ''}</option>{/each}</datalist>
+        {/if}
         <button class="icon-btn" aria-label={t('ai.settings.refreshModels')} title={t('ai.settings.refreshModels')} disabled={loadingModels} onclick={() => void refreshModels()}><Icon name="refresh" /></button>
       </span>
     </div>
+    {#if claude && levels.length}
+      <div class="row">
+        <label class="lab" for="ai-effort">{t('ai.settings.effort')}</label>
+        <select id="ai-effort" value={levels.includes(cfg.effort) ? cfg.effort : ''} onchange={(e) => void save({ effort: e.currentTarget.value })}>
+          <option value="">{t('ai.effort.default')}</option>
+          {#each levels as l (l)}<option value={l}>{t(`ai.effort.${l}` as Key)}</option>{/each}
+        </select>
+      </div>
+    {/if}
+    {#if claude && picked?.description}<p class="help">{picked.description}</p>{/if}
+    {#if !claude}
     <div class="row">
       <label class="lab" for="ai-key">{t('ai.settings.apiKey')}</label>
       {#if keySaved && !replacing}
@@ -148,6 +264,7 @@
       {/if}
     </div>
     {#if !secure}<p class="help warn">{t('ai.settings.insecure')}</p>{/if}
+    {/if}
     <div class="row">
       <label class="lab" for="ai-ctx">{t('ai.settings.context')}</label>
       <input id="ai-ctx" type="number" min="512" step="512" bind:value={contextTokens} onchange={() => void save({ contextTokens: Math.max(512, Math.round(Number(contextTokens) || 0)) })} />
@@ -222,6 +339,19 @@
   }
   .ok {
     color: var(--ok);
+    font-size: 13px;
+  }
+  .bad {
+    color: var(--rubric);
+    font-size: 13px;
+  }
+  .muted {
+    color: var(--ink-3);
+    font-size: 13px;
+  }
+  .acct {
+    flex-wrap: wrap;
+    justify-content: flex-end;
     font-size: 13px;
   }
   .acts {

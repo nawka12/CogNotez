@@ -1,7 +1,8 @@
 // AI settings: stored under `sys.ai_config` (main-only prefix), so the renderer can only change them through setConfig.
+import { EFFORT_LEVELS } from '../../shared/api'
 import type { AiConfig, AiProvider } from '../../shared/api'
 
-export const PROVIDERS: readonly AiProvider[] = ['ollama', 'lmstudio', 'llamacpp', 'openrouter', 'custom']
+export const PROVIDERS: readonly AiProvider[] = ['ollama', 'lmstudio', 'llamacpp', 'openrouter', 'custom', 'claude-code']
 
 /** `null` = no preset: the current value is kept. */
 export const PRESETS: Record<AiProvider, string | null> = {
@@ -9,13 +10,17 @@ export const PRESETS: Record<AiProvider, string | null> = {
   lmstudio: 'http://localhost:1234/v1',
   llamacpp: 'http://localhost:8080/v1',
   openrouter: 'https://openrouter.ai/api/v1',
-  custom: null
+  custom: null,
+  'claude-code': null
 }
 
-export const DEFAULT_CONFIG: AiConfig = { provider: 'ollama', baseUrl: PRESETS.ollama as string, model: '', contextTokens: 8192, searxngUrl: '' }
+export const DEFAULT_CONFIG: AiConfig = { provider: 'ollama', baseUrl: PRESETS.ollama as string, model: '', contextTokens: 8192, searxngUrl: '', effort: '' }
+
+/** The context window a fresh choice of this provider starts with. Claude's is far bigger than a local model's default. */
+const CONTEXT_PRESETS: Partial<Record<AiProvider, number>> = { 'claude-code': 200_000 }
 
 const KEY = 'sys.ai_config'
-const FIELDS = ['provider', 'baseUrl', 'model', 'contextTokens', 'searxngUrl']
+const FIELDS = ['provider', 'baseUrl', 'model', 'contextTokens', 'searxngUrl', 'effort']
 
 const fail = (msg: string): never => {
   throw new Error(`invalid argument: ${msg}`)
@@ -49,6 +54,13 @@ function model(v: unknown): string {
   return s
 }
 
+function effort(v: unknown): string {
+  if (typeof v !== 'string') fail('effort must be a string')
+  const s = (v as string).trim()
+  if (s !== '' && !(EFFORT_LEVELS as readonly string[]).includes(s)) fail(`effort must be one of ${EFFORT_LEVELS.join(', ')} or empty`)
+  return s
+}
+
 function contextTokens(v: unknown): number {
   if (typeof v !== 'number' || !Number.isInteger(v) || v < 1024 || v > 262_144) fail('contextTokens must be an integer from 1024 to 262144')
   return v as number
@@ -76,7 +88,8 @@ export function createConfig(settings: Settings) {
       baseUrl: pick((v) => httpUrl(v, 'baseUrl', false), raw['baseUrl'], PRESETS[p] ?? d.baseUrl),
       model: pick(model, raw['model'], d.model),
       contextTokens: pick(contextTokens, raw['contextTokens'], d.contextTokens),
-      searxngUrl: pick((v) => httpUrl(v, 'searxngUrl', true), raw['searxngUrl'], d.searxngUrl)
+      searxngUrl: pick((v) => httpUrl(v, 'searxngUrl', true), raw['searxngUrl'], d.searxngUrl),
+      effort: pick(effort, raw['effort'], d.effort)
     }
   }
 
@@ -118,7 +131,14 @@ export function createConfig(settings: Settings) {
     else if (next.provider !== cur.provider) next.baseUrl = PRESETS[next.provider] ?? cur.baseUrl
     if (o['model'] !== undefined) next.model = model(o['model'])
     if (o['contextTokens'] !== undefined) next.contextTokens = contextTokens(o['contextTokens'])
+    else if (next.provider !== cur.provider) {
+      // Leaving Claude restores the default, unless the user changed the value meanwhile.
+      const preset = CONTEXT_PRESETS[next.provider]
+      if (preset !== undefined) next.contextTokens = preset
+      else if (CONTEXT_PRESETS[cur.provider] === cur.contextTokens) next.contextTokens = DEFAULT_CONFIG.contextTokens
+    }
     if (o['searxngUrl'] !== undefined) next.searxngUrl = httpUrl(o['searxngUrl'], 'searxngUrl', true)
+    if (o['effort'] !== undefined) next.effort = effort(o['effort'])
     settings.set(KEY, next)
     return next
   }

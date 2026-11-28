@@ -255,7 +255,12 @@ void app.whenReady().then(async () => {
     store, secrets, media, v4Dir: v4Dir(), readLocalStorage: () => readV4LocalStorage(v4Dir())
   })
   const backups = createBackups(app.getPath('userData'), db)
-  const ai = createAi({ store, secrets, warn: log.warn })
+  // COGNOTEZ_CLAUDE_BIN points the Claude provider at a stand-in script; a packaged app only ever searches for the real CLI.
+  const claudeBin = devEnv('COGNOTEZ_CLAUDE_BIN')
+  const ai = createAi({
+    store, secrets, warn: log.warn,
+    claude: { dir: join(app.getPath('userData'), 'claude-cwd'), ...(claudeBin ? { bin: claudeBin } : {}) }
+  })
   registerIpc(store, secrets, importer, media, backups, ai)
   const google = createGoogleAuth({
     secrets,
@@ -330,6 +335,7 @@ void app.whenReady().then(async () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow(store)
   })
   app.on('will-quit', () => {
+    ai.claude.cancelLogin() // a sign-in waiting for the browser must not outlive the app
     sync.stop()
     updates.stop()
     store.locks.lockAll()

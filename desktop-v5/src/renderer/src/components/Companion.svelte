@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { tick } from 'svelte'
+  import { tick, untrack } from 'svelte'
   import { t } from '../i18n'
-  import { hintKeys, remoteName } from '../lib/aiText'
-  import { ai, openModelList, setCompanionOpen } from '../state/ai.svelte'
+  import { hintKeys, remoteName, usageSegments } from '../lib/aiText'
+  import type { Key } from '../i18n'
+  import { ai, ensureModels, modelLabel, openModelList, setCompanionOpen } from '../state/ai.svelte'
   import { askEdit, suggestTags } from '../state/aiedit.svelte'
   import {
     askClearHistory,
@@ -27,13 +28,23 @@
   const doc = $derived(tabs.current)
   const key = $derived(doc?.id ?? null)
   const locked = $derived(!!doc?.note.locked)
-  const model = $derived(ai.config?.model ?? '')
+  /** "Opus 4.8 · High" when Claude runs with an effort set. */
+  const model = $derived.by(() => {
+    const label = modelLabel(ai.config?.model ?? '')
+    const effort = ai.config?.effort
+    return ai.config?.provider === 'claude-code' && effort ? `${label} · ${t(`ai.effort.${effort}` as Key)}` : label
+  })
+  const usage = $derived(ai.config?.provider === 'claude-code' && ai.limits ? usageSegments(ai.limits) : [])
   const hint = $derived(
     hintKeys(!ai.local, research && !!ai.config?.searxngUrl)
       .map((k) => t(k, { provider: ai.config ? remoteName(ai.config.provider, ai.config.baseUrl) : '' }))
       .join(' ')
   )
 
+
+  $effect(() => {
+    if (ai.open && ai.config?.provider === 'claude-code') untrack(ensureModels) // for the display names
+  })
 
   // The thread belongs to the open note: switching notes switches it.
   $effect(() => {
@@ -71,7 +82,7 @@
       stopChat()
     }
   }
-  const ctx = (model: string | null): string => t('ai.used', { what: t(key ? 'ai.thisNote' : 'ai.noNote'), model: model ?? '' })
+  const ctx = (model: string | null): string => t('ai.used', { what: t(key ? 'ai.thisNote' : 'ai.noNote'), model: model ? modelLabel(model) : '' })
   const canChip = $derived(!!doc && !locked && !comp.busy && !doc.sealed)
 </script>
 
@@ -79,7 +90,7 @@
   <div class="comp-head">
     <h2>{t('ai.title')}</h2>
     <button class="model" class:remote={!ai.local} onclick={openModelList} title={t('ai.switchModel')}>
-      <span class="dot"></span><span>{model || t('ai.noModel')}</span>
+      <span class="dot"></span><span>{model}</span>
     </button>
     <button class="icon-btn" aria-label={t('ai.clear')} title={t('ai.clear')} disabled={locked || empty} onclick={() => askClearHistory(key)}>
       <Icon name="trash" />
@@ -129,6 +140,12 @@
       {#if empty}<p class="empty">{t(key ? 'ai.emptyNote' : 'ai.emptyGlobal')}</p>{/if}
     {/if}
   </div>
+
+  {#if usage.length}
+    <p class="usage" aria-label={usage.map((u) => u.text).join(' · ')}>
+      {#each usage as u, i (i)}{#if i}<span aria-hidden="true">·</span>{/if}<span class:warn={u.warn}>{u.text}</span>{/each}
+    </p>
+  {/if}
 
   <div class="chips" aria-label={t('ai.quick')}>
     <button class="chip" disabled={!canChip} onclick={() => doc && void runQuick(doc, 'summarize')}>{t('ai.chip.summarize')}</button>
@@ -267,6 +284,19 @@
     color: var(--rubric);
     font-size: 13.5px;
     overflow-wrap: anywhere;
+  }
+  .usage {
+    flex: none;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 6px;
+    margin: 0;
+    padding: 0 16px 8px;
+    font-size: 12px;
+    color: var(--ink-3);
+  }
+  .usage .warn {
+    color: var(--rubric);
   }
   .chips {
     flex: none;

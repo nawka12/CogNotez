@@ -97,6 +97,10 @@ const defang = (s: string, tag: string): string => s.replace(new RegExp(`</(${ta
 
 export interface Built {
   messages: ChatMessage[]
+  /** The instructions alone: `messages[0]` without the user's data (the note), which is `context`. The Claude Code
+   *  provider passes this in argv and the rest through stdin. */
+  instructions: string
+  context: string
   temperature: number
   truncated: boolean
 }
@@ -141,8 +145,14 @@ export function build({ req, contextTokens: ctx, history = [], research }: Build
     }
     const note = head(full, remaining - used)
     const truncated = note.length < full.length
-    const sysFull = [sys, ...(note ? [`${NOTE_DATA}\n<note>\n${note}\n</note>`] : []), ...(truncated ? [NOTICE] : [])].join('\n\n')
-    return { messages: [{ role: 'system', content: sysFull }, ...kept, { role: 'user', content: user }], temperature: task.temperature, truncated }
+    const data = [...(note ? [`${NOTE_DATA}\n<note>\n${note}\n</note>`] : []), ...(truncated ? [NOTICE] : [])].join('\n\n')
+    return {
+      messages: [{ role: 'system', content: data ? `${sys}\n\n${data}` : sys }, ...kept, { role: 'user', content: user }],
+      instructions: sys,
+      context: data,
+      temperature: task.temperature,
+      truncated
+    }
   }
 
   if (!req.text.trim()) throw new Error('There is no text to work on.')
@@ -167,6 +177,8 @@ export function build({ req, contextTokens: ctx, history = [], research }: Build
   const sys = truncated ? `${task.system}\n\n${NOTICE}` : task.system
   return {
     messages: [{ role: 'system', content: sys }, { role: 'user', content: task.user(text, input) }],
+    instructions: sys,
+    context: '',
     temperature: task.temperature,
     truncated
   }

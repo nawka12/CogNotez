@@ -112,7 +112,11 @@ export interface AppInfo {
   userData: string
 }
 
-export type AiProvider = 'ollama' | 'lmstudio' | 'llamacpp' | 'openrouter' | 'custom'
+/** `claude-code` runs the user's own Claude Code CLI (a Claude subscription, no API key). */
+export type AiProvider = 'ollama' | 'lmstudio' | 'llamacpp' | 'openrouter' | 'custom' | 'claude-code'
+
+/** The levels `claude --effort` takes, lowest first. */
+export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 
 export interface AiConfig {
   provider: AiProvider
@@ -123,6 +127,8 @@ export interface AiConfig {
   contextTokens: number
   /** Empty = research mode unavailable. */
   searxngUrl: string
+  /** Claude (subscription) only: one of EFFORT_LEVELS, or '' for the CLI's default. */
+  effort: string
 }
 
 export type AiTaskKind = 'chat' | 'summarize' | 'keyPoints' | 'rewrite' | 'fix' | 'translate' | 'continue' | 'tags'
@@ -141,7 +147,7 @@ export interface AiRequest {
 
 export type AiEvent =
   | { type: 'chunk'; requestId: string; delta: string }
-  | { type: 'done'; requestId: string; text: string; model: string }
+  | { type: 'done'; requestId: string; text: string; model: string; limits?: AiLimits }
   | { type: 'error'; requestId: string; error: string; aborted: boolean }
 
 export interface AiMessage {
@@ -153,8 +159,52 @@ export interface AiMessage {
   createdAt: number
 }
 
+/** One usage window the Claude CLI reports (`five_hour`, `seven_day`, ...). */
+export interface AiLimitWindow {
+  name: string
+  /** 0..1 */
+  utilization?: number
+  /** Unix seconds. */
+  resetsAt?: number
+  /** 'allowed', 'allowed_warning', 'rejected', ... */
+  status?: string
+}
+
+/** Claude (subscription): usage as of the reply that carried it. */
+export interface AiLimits {
+  status?: string
+  resetsAt?: number
+  windows: AiLimitWindow[]
+}
+
 export interface AiModel {
+  /** What the config stores and the request sends. */
   id: string
+  /** Claude: "Opus 4.8" */
+  label?: string
+  /** Claude: "For complex work and everyday tasks" */
+  description?: string
+  /** Claude: whether `--effort` applies to this model. */
+  supportsEffort?: boolean
+  /** Claude: the `--effort` levels this model takes (a subset of EFFORT_LEVELS). */
+  supportedEffortLevels?: string[]
+}
+
+/** `claude auth status`. */
+export interface ClaudeAuth {
+  installed: boolean
+  loggedIn: boolean
+  email?: string
+  /** 'pro', 'max', ... as the CLI says it. */
+  plan?: string
+}
+
+/** A browser sign-in started by `ai.claude.login()`. */
+export interface ClaudeLoginState {
+  /** idle: none running. waiting: the CLI waits for the browser. ok / failed: it ended (reported once). */
+  state: 'idle' | 'waiting' | 'ok' | 'failed'
+  /** The link the CLI printed in case the browser didn't open. */
+  url: string | null
 }
 
 export interface AiStatus {
@@ -297,6 +347,15 @@ export interface Api {
     /** Chat history for a note (null = the global thread), oldest first. */
     thread(noteId: string | null): Promise<AiMessage[]>
     clearThread(noteId: string | null): Promise<void>
+    /** The user's own Claude Code CLI. Nothing here reads Claude's credentials; it only runs `claude auth ...`. */
+    claude: {
+      status(): Promise<ClaudeAuth>
+      /** Starts `claude auth login`, which opens the browser. Follow it with loginState(). Rejects when Claude Code isn't installed. */
+      login(): Promise<void>
+      loginState(): Promise<ClaudeLoginState>
+      cancelLogin(): Promise<void>
+      logout(): Promise<void>
+    }
   }
   onAiEvent(cb: (e: AiEvent) => void): () => void
   sync: {

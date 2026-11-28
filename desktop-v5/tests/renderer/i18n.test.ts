@@ -20,7 +20,8 @@ const DYNAMIC = [
   /^theme\.(system|light|dark)$/,
   /^settings\.size\.(small|medium|large)$/,
   /^settings\.width\.(narrow|wide|full)$/,
-  /^ai\.provider\.(ollama|lmstudio|llamacpp|openrouter|custom)$/,
+  /^ai\.provider\.(ollama|lmstudio|llamacpp|openrouter|custom|claude-code)$/,
+  /^ai\.effort\.(default|low|medium|high|xhigh|max)$/,
   /^updates\.chip\.(available|downloading|ready)$/
 ]
 

@@ -43,7 +43,7 @@ describe('against a real HTTP server', () => {
   afterAll(() => fake.close())
 
   const cfg = (over: Partial<AiConfig> = {}): AiConfig => ({
-    provider: 'custom', baseUrl: `http://127.0.0.1:${fake.port}/v1`, model: 'fake', contextTokens: 4096, searxngUrl: '', ...over
+    provider: 'custom', baseUrl: `http://127.0.0.1:${fake.port}/v1`, model: 'fake', contextTokens: 4096, searxngUrl: '', effort: '', ...over
   })
   const ollama = (over: Partial<AiConfig> = {}): AiConfig => cfg({ provider: 'ollama', baseUrl: `http://127.0.0.1:${fake.port}`, ...over })
   const msgs = (text: string): { role: 'system' | 'user'; content: string }[] => [{ role: 'system', content: 'sys' }, { role: 'user', content: text }]
@@ -141,7 +141,7 @@ describe('timeouts', () => {
     srv.closeAllConnections()
     srv.close()
   })
-  const c = (path: string): AiConfig => ({ provider: 'custom', baseUrl: `http://127.0.0.1:${port}/${path}`, model: 'm', contextTokens: 2048, searxngUrl: '' })
+  const c = (path: string): AiConfig => ({ provider: 'custom', baseUrl: `http://127.0.0.1:${port}/${path}`, model: 'm', contextTokens: 2048, searxngUrl: '', effort: '' })
   const drain = async (cfg: AiConfig, deps: { firstByteMs?: number; idleMs?: number }): Promise<string> => {
     const out: string[] = []
     for await (const d of streamChat(cfg, null, [{ role: 'user', content: 'x' }], 0, new AbortController().signal, deps)) out.push(d)

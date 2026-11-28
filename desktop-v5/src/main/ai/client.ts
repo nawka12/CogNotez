@@ -16,7 +16,7 @@ export interface ClientDeps {
 const LISTING_MS = 15_000
 
 const LABELS: Record<AiProvider, string> = {
-  ollama: 'Ollama', lmstudio: 'LM Studio', llamacpp: 'llama.cpp', openrouter: 'OpenRouter', custom: 'the server'
+  ollama: 'Ollama', lmstudio: 'LM Studio', llamacpp: 'llama.cpp', openrouter: 'OpenRouter', custom: 'the server', 'claude-code': 'Claude Code'
 }
 
 export function isLocalUrl(url: string): boolean {

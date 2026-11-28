@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ChangeSet, Text } from '@codemirror/state'
 import { mapRange } from '../../src/renderer/src/lib/aiRange'
-import { deltaLabel, fitResult, hintKeys, isLocalUrl, parseTags, remoteName, wordDelta } from '../../src/renderer/src/lib/aiText'
+import type { AiLimitWindow } from '../../src/shared/api'
+import { deltaLabel, effortLevels, fitResult, hintKeys, isLocalUrl, parseTags, remoteName, usageSegments, wordDelta } from '../../src/renderer/src/lib/aiText'
 import { throttle } from '../../src/renderer/src/lib/throttle'
 
 const start = 'one two three four'
@@ -125,5 +126,40 @@ describe('throttle', () => {
     f.cancel()
     vi.advanceTimersByTime(200)
     expect(fn).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('Claude (subscription) in the UI', () => {
+  it('offers the effort levels a model takes: none unless it supports effort, all when it names none', () => {
+    expect(effortLevels(undefined)).toEqual([])
+    expect(effortLevels({ id: 'a' })).toEqual([])
+    expect(effortLevels({ id: 'a', supportsEffort: false, supportedEffortLevels: ['low'] })).toEqual([])
+    expect(effortLevels({ id: 'a', supportsEffort: true })).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+    // In the CLI's order of levels, whatever order the model lists them in, ignoring levels we don't know.
+    expect(effortLevels({ id: 'a', supportsEffort: true, supportedEffortLevels: ['high', 'low', 'turbo'] })).toEqual(['low', 'high'])
+  })
+
+  it('says the text goes to Anthropic', () => {
+    expect(remoteName('claude-code', 'http://localhost:11434')).toBe('Anthropic')
+  })
+
+  const w = (name: string, utilization: number | undefined, status: string, resetsAt?: number): AiLimitWindow => ({ name, utilization, resetsAt, status })
+
+  it('shows usage in rounded percent and flags the windows that are not plainly allowed', () => {
+    const segs = usageSegments({
+      windows: [w('five_hour', 0.054, 'allowed', 1), w('seven_day', 0.695, 'allowed'), w('none', undefined, 'allowed'), w('seven_day_opus', 1.0, 'rejected')]
+    })
+    expect(segs).toEqual([
+      { text: '5-hour limit: 5% used', warn: false },
+      { text: 'Weekly: 70% used', warn: false },
+      { text: 'seven day opus: 100% used', warn: true }
+    ])
+  })
+
+  it('adds the reset time to a warned window', () => {
+    const [s] = usageSegments({ windows: [w('five_hour', 0.9, 'allowed_warning', 1795583400)] })
+    expect(s?.warn).toBe(true)
+    expect(s?.text.startsWith('5-hour limit: 90% used, resets ')).toBe(true)
+    expect(s?.text.length).toBeGreaterThan('5-hour limit: 90% used, resets '.length)
   })
 })
