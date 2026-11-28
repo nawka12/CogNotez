@@ -203,6 +203,7 @@
   "palette.exportAll": "Export all notes as Markdown…",
   "palette.importFiles": "Import Markdown files…",
   "palette.backupNow": "Back up now",
+  "palette.syncSettings": "Sync settings",
   "palette.importV4": "Import from CogNotez 4…",
   "palette.importFile": "Import v4 backup or Drive sync file…",
 

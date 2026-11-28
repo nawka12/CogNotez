@@ -201,6 +201,7 @@
   "palette.exportAll": "すべてのノートをMarkdownでエクスポート…",
   "palette.importFiles": "Markdownファイルをインポート…",
   "palette.backupNow": "今すぐバックアップ",
+  "palette.syncSettings": "同期の設定",
   "palette.importV4": "CogNotez 4からインポート…",
   "palette.importFile": "v4のバックアップまたはDrive同期ファイルをインポート…",
 

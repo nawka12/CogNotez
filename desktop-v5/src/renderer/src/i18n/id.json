@@ -201,6 +201,7 @@
   "palette.exportAll": "Ekspor semua catatan sebagai Markdown…",
   "palette.importFiles": "Impor berkas Markdown…",
   "palette.backupNow": "Cadangkan sekarang",
+  "palette.syncSettings": "Pengaturan sinkronisasi",
   "palette.importV4": "Impor dari CogNotez 4…",
   "palette.importFile": "Impor cadangan v4 atau berkas sinkronisasi Drive…",
 

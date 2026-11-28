@@ -11,6 +11,7 @@
   import { backupNow, exportAll, exportNote, importFiles, openSettings } from '../state/data'
   import { importFromFile, importFromV4 } from '../state/importer.svelte'
   import { library } from '../state/library.svelte'
+  import { openSyncSettings, sync } from '../state/sync.svelte'
   import { openNote, tabs } from '../state/tabs.svelte'
   import { addTemplate, builtins, loadTemplates, newFromTemplate, templates } from '../state/templates.svelte'
   import { errorText, setTheme, showToast, ui } from '../state/ui.svelte'
@@ -83,6 +84,8 @@
       a('export-all', t('palette.exportAll'), () => void exportAll()),
       a('import-files', t('palette.importFiles'), () => void importFiles()),
       a('backup-now', t('palette.backupNow'), () => void backupNow()),
+      a('sync-settings', t('palette.syncSettings'), openSyncSettings),
+      ...(sync.status?.configured && !sync.status.needsPassphrase ? [a('sync-now', t('sync.now'), syncNow)] : []),
       ...(live ? [a('pin', live.note.pinned ? t('palette.unpinCurrent') : t('palette.pinCurrent'), () => void togglePin(live))] : []),
       ...(live ? [a('trash-current', t('palette.trashCurrent'), () => void trashNote(live.id))] : []),
       ...(live && !live.note.locked ? [a('lock', t('palette.lockNote'), () => askPassword(live))] : []),
@@ -107,6 +110,13 @@
       a('import-v4', t('palette.importV4'), () => void importFromV4(), 'palette.import'),
       a('import-file', t('palette.importFile'), () => void importFromFile(), 'palette.import')
     ]
+  }
+
+  function syncNow(): void {
+    window.api.sync.now().then(
+      (s) => (sync.status = s),
+      (e) => showToast(t('toast.error', { message: errorText(e) }))
+    )
   }
 
   function openTemplates(): void {
