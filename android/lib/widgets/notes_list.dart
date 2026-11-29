@@ -606,7 +606,7 @@ class _NoteListItem extends StatelessWidget {
       builder: (context) => StyledDialog(
         title: 'Delete Note',
         message:
-            'Are you sure you want to delete "${note.title.isEmpty ? "Untitled" : note.title}"?\n\nThis action cannot be undone.',
+            'Move "${note.title.isEmpty ? "Untitled" : note.title}" to the trash?',
         isDestructive: true,
         actions: [
           TextButton(
@@ -630,7 +630,7 @@ class _NoteListItem extends StatelessWidget {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Note deleted'),
+            content: Text('Note moved to trash'),
             behavior: SnackBarBehavior.floating,
             duration: Duration(seconds: 1),
           ),

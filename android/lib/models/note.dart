@@ -15,6 +15,14 @@ class Note {
   int charCount;
   Map<String, dynamic>? collaboration;
 
+  /// Sync v2 state (docs/v5/sync-v2.md §5). The database owns `rev` and `cipherFormat`: whatever a caller puts in
+  /// them is ignored on save. `deletedAt` set means the note is in the trash.
+  final String? rev;
+  final bool archived;
+  final DateTime? deletedAt;
+  final String? conflictOf;
+  final String? cipherFormat;
+
   Note({
     required this.id,
     required this.title,
@@ -31,6 +39,11 @@ class Note {
     this.wordCount = 0,
     this.charCount = 0,
     this.collaboration,
+    this.rev,
+    this.archived = false,
+    this.deletedAt,
+    this.conflictOf,
+    this.cipherFormat,
   });
 
   Map<String, dynamic> toJson() {
@@ -89,6 +102,8 @@ class Note {
     int? wordCount,
     int? charCount,
     Map<String, dynamic>? collaboration,
+    DateTime? deletedAt,
+    bool? archived,
     bool clearEncryption = false,
   }) {
     return Note(
@@ -110,6 +125,11 @@ class Note {
       wordCount: wordCount ?? this.wordCount,
       charCount: charCount ?? this.charCount,
       collaboration: collaboration ?? this.collaboration,
+      rev: rev,
+      archived: archived ?? this.archived,
+      deletedAt: deletedAt ?? this.deletedAt,
+      conflictOf: conflictOf,
+      cipherFormat: cipherFormat,
     );
   }
 

@@ -76,28 +76,13 @@ class _PasswordDialogState extends State<PasswordDialog> {
         throw Exception('Note encryption data is missing');
       }
 
-      String decryptedContent;
-
-      // Desktop notes store encryption data as a JSON envelope inside
-      // encryptedContent. Android notes use separate salt/IV fields.
-      if (EncryptionService.isDesktopEnvelope(widget.note.encryptedContent!)) {
-        decryptedContent = await EncryptionService.decryptDesktopEnvelope(
-          widget.note.encryptedContent!,
-          password,
-        );
-      } else {
-        if (widget.note.encryptionSalt == null ||
-            widget.note.encryptionIv == null) {
-          throw Exception('Note encryption data is missing');
-        }
-
-        decryptedContent = await EncryptionService.decrypt(
-          widget.note.encryptedContent!,
-          widget.note.encryptionSalt!,
-          widget.note.encryptionIv!,
-          password,
-        );
-      }
+      final decryptedContent = await EncryptionService.decryptNote(
+        id: widget.note.id,
+        encrypted: widget.note.encryptedContent!,
+        salt: widget.note.encryptionSalt,
+        iv: widget.note.encryptionIv,
+        password: password,
+      );
 
       final unlockedNote = widget.note.copyWith(
         content: decryptedContent,
@@ -125,6 +110,7 @@ class _PasswordDialogState extends State<PasswordDialog> {
       final encryptionResult = await EncryptionService.encrypt(
         widget.note.content,
         password,
+        noteId: widget.note.id,
       );
 
       final lockedNote = widget.note.copyWith(

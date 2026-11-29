@@ -10,8 +10,8 @@ class DatabaseService {
   }
 
   // Notes
-  Future<String> createNote(Note note) async {
-    return await _db.insertNote(note);
+  Future<String> createNote(Note note, {String? password}) async {
+    return await _db.insertNote(note, password: password);
   }
 
   Future<List<Note>> getAllNotes() async {
@@ -22,12 +22,30 @@ class DatabaseService {
     return await _db.getNoteById(id);
   }
 
-  Future<int> updateNote(Note note) async {
-    return await _db.updateNote(note);
+  Future<int> updateNote(Note note, {String? password}) async {
+    return await _db.updateNote(note, password: password);
   }
 
-  Future<int> deleteNote(String id) async {
-    return await _db.deleteNote(id);
+  /// Moves the note to the trash.
+  Future<int> trashNote(String id) async {
+    return await _db.trashNote(id);
+  }
+
+  Future<int> restoreNote(String id) async {
+    return await _db.restoreNote(id);
+  }
+
+  /// Deletes a trashed note for good.
+  Future<void> purgeNote(String id) async {
+    await _db.purgeNote(id);
+  }
+
+  Future<void> emptyTrash() async {
+    await _db.emptyTrash();
+  }
+
+  Future<List<Note>> getTrashedNotes() async {
+    return await _db.getTrashedNotes();
   }
 
   Future<List<Note>> searchNotes(String query) async {

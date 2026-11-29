@@ -3,6 +3,9 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as path;
+import '../database/database_helper.dart';
+import '../sync/format.dart' show sha256hex;
+import '../sync/media.dart';
 
 /// Media file reference containing metadata
 class MediaFile {
@@ -93,8 +96,27 @@ class MediaStorageService {
     return mediaIds;
   }
 
+  /// Stores a file content-addressed as `<sha256><ext>`, records it in the `media` table and returns the sha256 to
+  /// reference as `cognotez-media://<sha256>`.
+  Future<String> storeBytes(Uint8List data, {String name = ''}) async {
+    final hash = sha256hex(data);
+    final mime = sniffMime(data, name);
+    final ext = extForMime(mime).isNotEmpty
+        ? extForMime(mime)
+        : path.extension(name).toLowerCase();
+    final file = File(path.join(await mediaDirectory, '$hash$ext'));
+    if (!await file.exists()) await file.writeAsBytes(data);
+    await DatabaseHelper.instance.insertMedia(hash, mime, data.length);
+    return hash;
+  }
+
+  /// Old ids (from before v6) resolve to their sha256; hashes and unknown ids stay as they are.
+  Future<String> _resolveId(String fileId) async =>
+      (await DatabaseHelper.instance.mediaIdMap())[fileId] ?? fileId;
+
   /// Check if a media file exists locally
   Future<bool> mediaFileExists(String fileId) async {
+    fileId = await _resolveId(fileId);
     final dir = await mediaDirectory;
     final filePath = path.join(dir, fileId);
     
@@ -127,6 +149,7 @@ class MediaStorageService {
 
   /// Get the local file for a media ID
   Future<File?> getMediaFile(String fileId) async {
+    fileId = await _resolveId(fileId);
     final dir = await mediaDirectory;
     
     // Try without extension first

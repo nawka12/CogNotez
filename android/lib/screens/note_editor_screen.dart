@@ -6,8 +6,6 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:video_player/video_player.dart';
 import 'package:chewie/chewie.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:uuid/uuid.dart';
-import 'package:path/path.dart' as path;
 import '../models/note.dart';
 import '../models/tag.dart';
 import '../services/notes_service.dart';
@@ -47,10 +45,14 @@ class NoteEditorScreen extends StatefulWidget {
   final Note note;
   final bool isNew;
 
+  /// The password a locked note was unlocked with, so saving can seal the edits again.
+  final String? password;
+
   const NoteEditorScreen({
     super.key,
     required this.note,
     required this.isNew,
+    this.password,
   });
 
   @override
@@ -100,6 +102,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen>
     WidgetsBinding.instance.addObserver(this);
     _isNew = widget.isNew;
     _currentNote = widget.note;
+    _currentPassword = widget.password;
     _titleController = TextEditingController(text: widget.note.title);
     _contentController = TextEditingController(text: widget.note.content);
     
@@ -166,10 +169,12 @@ class _NoteEditorScreenState extends State<NoteEditorScreen>
       );
 
       if (_isNew) {
-        await notesService.createNote(updatedNote);
+        await notesService.createNote(updatedNote,
+            password: _currentPassword);
         _isNew = false;
       } else {
-        await notesService.updateNote(updatedNote);
+        await notesService.updateNote(updatedNote,
+            password: _currentPassword);
       }
 
       if (mounted) {
@@ -318,9 +323,11 @@ class _NoteEditorScreenState extends State<NoteEditorScreen>
       );
 
       if (_isNew) {
-        await notesService.createNote(updatedNote);
+        await notesService.createNote(updatedNote,
+            password: _currentPassword);
       } else {
-        await notesService.updateNote(updatedNote);
+        await notesService.updateNote(updatedNote,
+            password: _currentPassword);
       }
 
       setState(() {
@@ -1045,14 +1052,10 @@ class _NoteEditorScreenState extends State<NoteEditorScreen>
         final sourceFile = File(file.path!);
         if (!await sourceFile.exists()) continue;
 
-        // Generate unique ID for the media file
-        final fileId = const Uuid().v4().replaceAll('-', '').substring(0, 16);
-        final extension = path.extension(file.name).toLowerCase();
-
-        // Copy file to media directory
+        // Copy file to media directory, addressed by its sha256
         final mediaService = MediaStorageService();
         final bytes = await sourceFile.readAsBytes();
-        await mediaService.saveMediaFile(fileId, bytes, extension: extension);
+        final fileId = await mediaService.storeBytes(bytes, name: file.name);
 
         // Insert markdown image syntax at cursor position
         final cursorPos = _contentController.selection.baseOffset;
@@ -1129,14 +1132,10 @@ class _NoteEditorScreenState extends State<NoteEditorScreen>
         return;
       }
 
-      // Generate unique ID for the media file
-      final fileId = const Uuid().v4().replaceAll('-', '').substring(0, 16);
-      final extension = path.extension(file.name).toLowerCase();
-
-      // Copy file to media directory
+      // Copy file to media directory, addressed by its sha256
       final mediaService = MediaStorageService();
       final bytes = await sourceFile.readAsBytes();
-      await mediaService.saveMediaFile(fileId, bytes, extension: extension);
+      final fileId = await mediaService.storeBytes(bytes, name: file.name);
 
       // Insert HTML video tag at cursor position (for better control)
       final cursorPos = _contentController.selection.baseOffset;

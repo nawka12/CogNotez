@@ -7,6 +7,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as c;
 import 'package:cryptography/cryptography.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 
 import 'format.dart';
 
@@ -74,7 +75,7 @@ class Meta {
 }
 
 /// Decodes base64 like Node's Buffer.from(s, 'base64') for canonical input, and also accepts missing padding.
-Uint8List _decodeB64(String s) {
+Uint8List decodeB64(String s) {
   var t = s.replaceAll(RegExp(r'=+$'), '');
   final rem = t.length % 4;
   if (rem == 1) throw const FormatException('bad base64 length');
@@ -85,7 +86,7 @@ Uint8List _decodeB64(String s) {
 String _b64len(Object? v, int n) {
   if (v is! String) throw const SyncCryptoException('meta.json is malformed');
   try {
-    if (_decodeB64(v).length != n) throw const SyncCryptoException('meta.json is malformed');
+    if (decodeB64(v).length != n) throw const SyncCryptoException('meta.json is malformed');
   } on FormatException {
     throw const SyncCryptoException('meta.json is malformed');
   }
@@ -134,12 +135,36 @@ Uint8List serializeMeta(Meta m) => utf8Bytes(sortedJson(m.toJson()));
 /// iter clamped to 100 000..2 000 000 (non-finite values use the default).
 int clampIter(num iter) => iter.isFinite ? math.min(iterMax, math.max(iterMin, iter.floor())) : iterDefault;
 
-/// KEK = PBKDF2-SHA256(passphrase, salt, clampIter(iter), 32).
-Future<Uint8List> deriveKek(String passphrase, List<int> salt, num iter) async {
-  final kdf = Pbkdf2(macAlgorithm: Hmac.sha256(), iterations: clampIter(iter), bits: 256);
-  final key = await kdf.deriveKey(secretKey: SecretKey(utf8.encode(passphrase)), nonce: salt);
+/// PBKDF2-HMAC-SHA256 over raw password bytes.
+typedef Pbkdf2Fn = Future<Uint8List> Function(List<int> password, List<int> salt, int iterations, int length);
+
+const MethodChannel _kdfChannel = MethodChannel('cognotez/crypto');
+
+/// The KDF every key derivation goes through. On a phone it is the native channel (600 000 rounds in pure Dart take
+/// far too long); anywhere the channel is missing (host tests) it falls back to the `cryptography` package.
+/// Tests may swap it.
+Pbkdf2Fn pbkdf2Sha256 = _defaultPbkdf2;
+
+Future<Uint8List> _defaultPbkdf2(List<int> password, List<int> salt, int iterations, int length) async {
+  try {
+    final out = await _kdfChannel.invokeMethod<Uint8List>('pbkdf2Sha256', {
+      'password': Uint8List.fromList(password),
+      'salt': Uint8List.fromList(salt),
+      'iterations': iterations,
+      'length': length,
+    });
+    if (out != null && out.length == length) return out;
+  } catch (_) {
+    // ponytail: any channel failure (missing plugin, no binding in host tests, native error) takes the slow path.
+  }
+  final kdf = Pbkdf2(macAlgorithm: Hmac.sha256(), iterations: iterations, bits: length * 8);
+  final key = await kdf.deriveKey(secretKey: SecretKey(password), nonce: salt);
   return Uint8List.fromList(await key.extractBytes());
 }
+
+/// KEK = PBKDF2-SHA256(passphrase, salt, clampIter(iter), 32).
+Future<Uint8List> deriveKek(String passphrase, List<int> salt, num iter) =>
+    pbkdf2Sha256(utf8.encode(passphrase), salt, clampIter(iter), 32);
 
 final AesGcm _aes = AesGcm.with256bits();
 
@@ -175,13 +200,13 @@ Future<({EncInfo enc, Uint8List dek})> newEnc(String passphrase, {Rand rand = se
 
 /// Throws [SyncCryptoException] ('wrong passphrase') when the wrap does not open.
 Future<Uint8List> unwrapDek(String passphrase, EncInfo enc) async {
-  final kek = await deriveKek(passphrase, _decodeB64(enc.salt), enc.iter);
+  final kek = await deriveKek(passphrase, decodeB64(enc.salt), enc.iter);
   try {
     final dek = await _gcmOpen(
       kek,
-      _decodeB64(enc.wrap.iv),
-      _decodeB64(enc.wrap.ct),
-      _decodeB64(enc.wrap.tag),
+      decodeB64(enc.wrap.iv),
+      decodeB64(enc.wrap.ct),
+      decodeB64(enc.wrap.tag),
       wrapAad,
     );
     if (dek.length != 32) throw const SyncCryptoException(wrongPassphrase);

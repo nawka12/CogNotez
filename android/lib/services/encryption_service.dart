@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:encrypt/encrypt.dart';
 import 'package:cryptography/cryptography.dart' as cryptography;
+import '../sync/notecrypto.dart';
 
 class EncryptionService {
   static const int keyLength = 32;
@@ -65,20 +66,31 @@ class EncryptionService {
     return base64Encode(salt);
   }
 
-  /// Encrypt text with password using desktop-compatible format
-  static Future<Map<String, String>> encrypt(String text, String password) async {
-    // Use the desktop-compatible sync data encryption format
-    final envelope = await encryptSyncData(
-      {'content': text},
-      password,
-    );
+  /// Locks a note body as a v5 envelope (AAD = the note id): the text to store in `encrypted_content`.
+  /// `salt` and `iv` stay '' (the envelope carries both).
+  static Future<Map<String, String>> encrypt(String text, String password,
+      {required String noteId}) async {
+    final envelope = await sealV5(noteId, text, password);
+    return {'encrypted_content': utf8.decode(envelope), 'salt': '', 'iv': ''};
+  }
 
-    // Convert to the format expected by the desktop app
-    return {
-      'encrypted_content': jsonEncode(envelope),
-      'salt': '', // These fields are kept for backward compatibility but not used
-      'iv': '',   // The actual salt and IV are inside the envelope
-    };
+  /// Opens a locked note whatever its format: v4 and v5 envelopes, or the legacy Android salt/iv columns.
+  static Future<String> decryptNote({
+    required String id,
+    required String encrypted,
+    String? salt,
+    String? iv,
+    required String password,
+  }) {
+    final format = cipherFormatOf(encrypted);
+    if (format != null) {
+      return openWithPassword(
+          Uint8List.fromList(utf8.encode(encrypted)), format, [id], password);
+    }
+    if (salt == null || iv == null) {
+      throw Exception('Note encryption data is missing');
+    }
+    return decrypt(encrypted, salt, iv, password);
   }
 
   /// Decrypt text with password - handles both old and new formats
@@ -124,45 +136,9 @@ class EncryptionService {
   static Future<String> decryptDesktopEnvelope(
     String envelopeJson,
     String password,
-  ) async {
-    final envelope = jsonDecode(envelopeJson) as Map<String, dynamic>;
-
-    final saltBase64 = envelope['salt'] as String;
-    final ivBase64 = envelope['iv'] as String;
-    final ctBase64 = envelope['ct'] as String;
-    final tagBase64 = envelope['tag'] as String;
-
-    final salt = base64Decode(saltBase64);
-    final iv = base64Decode(ivBase64);
-    final ciphertext = base64Decode(ctBase64);
-    final tag = base64Decode(tagBase64);
-
-    final iter = (envelope['iter'] is int)
-        ? envelope['iter'] as int
-        : iterations;
-
-    // Derive the same key as the desktop app (PBKDF2-HMAC-SHA256)
-    final keyBytes = deriveKey(
-      password,
-      base64Encode(salt),
-      customIterations: iter,
-    ).bytes;
-    final secretKey = cryptography.SecretKey(keyBytes);
-    final secretBox = cryptography.SecretBox(
-      ciphertext,
-      nonce: iv,
-      mac: cryptography.Mac(tag),
-    );
-
-    final clearBytes =
-        await _desktopAesGcm.decrypt(secretBox, secretKey: secretKey);
-
-    final decoded = jsonDecode(utf8.decode(clearBytes));
-    if (decoded is Map<String, dynamic>) {
-      return decoded['content'] as String? ?? '';
-    }
-    // Fallback: treat decrypted data as plain string.
-    return decoded.toString();
+  ) {
+    return openWithPassword(
+        Uint8List.fromList(utf8.encode(envelopeJson)), 'v4', const [''], password);
   }
 
   /// Hash password for verification (optional)

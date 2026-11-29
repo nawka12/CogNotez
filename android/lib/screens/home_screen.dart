@@ -167,6 +167,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _openNote(Note note) async {
+    String? unlockPassword;
     // Check if note is password protected and locked
     if (note.isPasswordProtected && note.encryptedContent != null) {
       // Show unlock dialog - use a variable to capture the result since
@@ -182,6 +183,7 @@ class _HomeScreenState extends State<HomeScreen> {
           isUnlocking: true,
           onComplete: (updatedNote, password) {
             unlockedNoteResult = updatedNote;
+            unlockPassword = password;
           },
         ),
       );
@@ -195,7 +197,8 @@ class _HomeScreenState extends State<HomeScreen> {
     await Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (context) => NoteEditorScreen(note: note, isNew: false),
+        builder: (context) => NoteEditorScreen(
+            note: note, isNew: false, password: unlockPassword),
       ),
     );
 

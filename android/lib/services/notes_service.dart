@@ -37,20 +37,33 @@ class NotesService extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> createNote(Note note) async {
-    await _databaseService.createNote(note);
+  /// [password] is the one a locked note was unlocked (or locked) with, so its edits can be sealed again.
+  Future<void> createNote(Note note, {String? password}) async {
+    await _databaseService.createNote(note, password: password);
     await loadNotes();
   }
 
-  Future<void> updateNote(Note note) async {
-    await _databaseService.updateNote(note);
+  Future<void> updateNote(Note note, {String? password}) async {
+    await _databaseService.updateNote(note, password: password);
     await loadNotes();
   }
 
+  /// Deleting from the UI moves the note to the trash.
   Future<void> deleteNote(String id) async {
-    await _databaseService.deleteNote(id);
+    await _databaseService.trashNote(id);
     await loadNotes();
   }
+
+  Future<List<Note>> getTrashedNotes() => _databaseService.getTrashedNotes();
+
+  Future<void> restoreNote(String id) async {
+    await _databaseService.restoreNote(id);
+    await loadNotes();
+  }
+
+  Future<void> purgeNote(String id) => _databaseService.purgeNote(id);
+
+  Future<void> emptyTrash() => _databaseService.emptyTrash();
 
   Future<void> searchNotes(String query) async {
     _searchQuery = query;
@@ -139,6 +152,10 @@ class NotesService extends ChangeNotifier {
       (n) => n.id == noteId,
       orElse: () => throw Exception('Note not found'),
     );
+    // A v5 envelope is bound to its note id, so a copy of it could never be opened.
+    if (originalNote.cipherFormat == 'v5') {
+      throw Exception('Remove the password first to duplicate a locked note');
+    }
 
     final duplicatedNote = Note(
       id: const Uuid().v4(),

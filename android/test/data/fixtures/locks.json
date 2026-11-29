@@ -1,0 +1,12 @@
+{
+  "password": "correct horse battery",
+  "v4": {
+    "cipher": "{\"v\":1,\"alg\":\"AES-256-GCM\",\"kdf\":\"PBKDF2-SHA256\",\"iter\":10000,\"salt\":\"bzEjdaVwuwFwCBR63ocgQA==\",\"iv\":\"LYzpCfhCTzBLvipW\",\"ct\":\"kuj5wiNqKbNLjjSE0WmVozaOQRL+ZaMyaTexTM4yUKXvVa0u086gpOwgobotV8b/wnkf1uqdwo8bUhJ0ogg=\",\"tag\":\"ziSHEkBCfGsrZ68UdaYmDQ==\"}",
+    "content": "hello v4 ✓ ![x](cognotez-media://abc123def456)"
+  },
+  "v5": {
+    "id": "note-id-aaaa-0001",
+    "cipher": "{\"v\":5,\"kdf\":\"pbkdf2-sha256\",\"iter\":100000,\"salt\":\"oL7PxYz+kxeSC43+bdg92Q==\",\"iv\":\"3IokhxsF06LhGOCP\",\"ct\":\"lXN7ZzMqDUHReKcYVqZjZ9a0vDiA9Syil+62xkUO8Vf9aLVnp4XralDA9UOJJ0MD4BYBSBj3\",\"tag\":\"retXVmOsBSqm/V0cbe+S5g==\"}",
+    "body": "v5 body ✓ with \"quotes\" and \n newlines"
+  }
+}
