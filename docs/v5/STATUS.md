@@ -107,6 +107,8 @@ On scratch copies of the real data, launched like a user (sandbox on, no `--no-s
   - `AppSettings` still has dead v4 sync fields.
   - Saving an unlocked locked note runs the KDF once or twice (no key cache, unlike desktop).
   - `sync-progress.test.ts` is not ported.
+  - The desktop lacks the join rule (sync-v2.md §7, "Joining with stale copies"). A desktop that joins with old copies of notes it never synced would make them win, as the phone did on 2026-11-29 before `b29df16`.
+  - While Android judges unanchored notes (one Drive search and one read per note), the status still reads "Reading the sync location".
 
 ## Next
 - Try Android ↔ desktop sync on a real phone with a Google client in the shared project.

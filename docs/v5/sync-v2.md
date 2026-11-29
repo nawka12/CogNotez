@@ -121,6 +121,12 @@ UTF-8 JSON, written with keys sorted and no whitespace (strings escaped as `JSON
    - For a tombstone head, delete the local row.
 6. **Save** the cursor.
 
+**Joining with stale copies** (Android since `b29df16`; desktop not yet). A note is *unanchored* when its `base_rev` is null, or when it is clean and its base is gone from the remote. This happens when a device migrates old local data (fresh revs, no base) or when a remote was cleaned by hand. Revs minted at migration don't date the content, so for an unanchored note whose id has exactly one remote head, the device compares wall clocks instead:
+- if local `updatedAt` ≤ the head's `updatedAt` (a tombstone's rev time), adopt the head and upload nothing;
+- otherwise upload the local copy and let §8 settle it.
+
+An edit on a vanished base is not judged this way: its rev dates it, so it uploads and §8 applies (§9). The listing has to come before the upload only on the first round with a remote, or when a never-synced note's id is in the saved listing. Every other round keeps the order above. Listing first on every round makes concurrent merges common.
+
 **Failures.**
 - Any transport error aborts the round. Nothing is overwritten.
 - Files from a half-finished round are valid objects; the next round picks them up.
