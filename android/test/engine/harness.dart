@@ -65,7 +65,8 @@ int Function() clock(int start, [int step = 7]) {
 
 final int defaultStart = DateTime.utc(2026, 10, 13).millisecondsSinceEpoch;
 
-Future<Device> makeDevice(String name, MemoryRemote remote, {String? passphrase, int? start}) async {
+/// [net] replaces the in-memory transport, e.g. a [FolderTransport] shared with the desktop engine.
+Future<Device> makeDevice(String name, MemoryRemote remote, {String? passphrase, int? start, Transport? net}) async {
   final dir = Directory.systemTemp.createTempSync('cognotez-sync-$name-');
   _dirs.add(dir);
   final wall = clock(start ?? defaultStart);
@@ -75,17 +76,18 @@ Future<Device> makeDevice(String name, MemoryRemote remote, {String? passphrase,
   final local = await Local.open(db);
   final hooks = MemoryHooks();
   final transport = MemoryTransport(remote, hooks);
-  final opened = await openRemote(transport, deviceId: local.deviceId, passphrase: passphrase, rand: detRand, iter: 100000);
+  final link = net ?? transport;
+  final opened = await openRemote(link, deviceId: local.deviceId, passphrase: passphrase, rand: detRand, iter: 100000);
   var dek = opened.dek;
   if (dek == null && opened.meta.enc != null && passphrase != null) dek = await unwrapDek(passphrase, opened.meta.enc!);
-  final d = Device._(name, db, local, mediaDir, wall, hooks, transport, RemoteId(opened.meta.created, opened.meta.createdBy));
+  final d = Device._(name, db, local, mediaDir, wall, hooks, transport, link, RemoteId(opened.meta.created, opened.meta.createdBy));
   d.dek = dek;
   _open.add(db);
   return d;
 }
 
 class Device {
-  Device._(this.name, this.db, Local local, this.mediaDir, this.wall, this.hooks, this.transport, this.remoteId)
+  Device._(this.name, this.db, Local local, this.mediaDir, this.wall, this.hooks, this.transport, this.net, this.remoteId)
       : _local = local;
 
   final String name;
@@ -97,13 +99,15 @@ class Device {
   final int Function() wall;
   final MemoryHooks hooks;
   final MemoryTransport transport;
+  /// The transport rounds use: [transport] unless makeDevice was given another.
+  final Transport net;
   final RemoteId remoteId;
   Uint8List? dek;
 
   Future<RoundResult> sync({Transport? over, RemoteId? remote, void Function(SyncPhase, int, int)? onProgress}) => syncRound(RoundDeps(
         local: local,
         mediaDir: mediaDir,
-        transport: over ?? transport,
+        transport: over ?? net,
         remote: remote ?? remoteId,
         dek: dek,
         deviceName: name,
