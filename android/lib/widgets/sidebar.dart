@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../models/tag.dart';
 import '../services/notes_service.dart';
 import '../screens/tag_management_screen.dart';
+import '../screens/trash_screen.dart';
 import '../utils/app_theme.dart';
 import '../l10n/app_localizations.dart';
 
@@ -123,6 +124,18 @@ class Sidebar extends StatelessWidget {
                     count: notesService.getUntaggedNotesCount(),
                     onTap: onFolderSelected,
                   ),
+                  _FolderItem(
+                    icon: Icons.delete_outline_rounded,
+                    title:
+                        AppLocalizations.of(context)?.translate('trash') ?? 'Trash',
+                    folderId: 'trash',
+                    count: notesService.trashCount,
+                    onTap: onFolderSelected,
+                    open: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const TrashScreen()),
+                    ),
+                  ),
 
                   const SizedBox(height: 24),
                   const Divider(height: 1, indent: 16, endIndent: 16),
@@ -217,12 +230,16 @@ class _FolderItem extends StatelessWidget {
   final int count;
   final VoidCallback? onTap;
 
+  /// Opens a screen of its own instead of filtering the notes list.
+  final VoidCallback? open;
+
   const _FolderItem({
     required this.icon,
     required this.title,
     required this.folderId,
     required this.count,
     this.onTap,
+    this.open,
   });
 
   @override
@@ -237,8 +254,9 @@ class _FolderItem extends StatelessWidget {
         color: Colors.transparent,
         child: InkWell(
           onTap: () {
-            notesService.setSelectedFolder(folderId);
+            if (open == null) notesService.setSelectedFolder(folderId);
             onTap?.call();
+            open?.call();
           },
           borderRadius: BorderRadius.circular(50), // Pill shape
           child: Container(

@@ -67,28 +67,11 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _openNote(Note note) async {
     String? unlockPassword;
-    // Check if note is password protected and locked
     if (note.isPasswordProtected && note.encryptedContent != null) {
-      // Show unlock dialog - use a variable to capture the result since
-      // PasswordDialog.onComplete is called before the dialog pops itself.
-      // We should NOT call Navigator.pop in the callback as the dialog
-      // already handles that, which would cause a double-pop issue.
-      Note? unlockedNoteResult;
-      await showDialog(
-        context: context,
-        barrierDismissible: false,
-        builder: (context) => PasswordDialog(
-          note: note,
-          isUnlocking: true,
-          onComplete: (updatedNote, password) {
-            unlockedNoteResult = updatedNote;
-            unlockPassword = password;
-          },
-        ),
-      );
-
-      if (unlockedNoteResult == null) return;
-      note = unlockedNoteResult!;
+      final unlocked = await unlockNote(context, note);
+      if (unlocked == null) return;
+      note = unlocked.note;
+      unlockPassword = unlocked.password;
     }
 
     if (!mounted) return;

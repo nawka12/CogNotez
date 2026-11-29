@@ -5,6 +5,7 @@ import '../models/tag.dart';
 import '../services/notes_service.dart';
 import '../utils/date_formatter.dart';
 import '../utils/app_theme.dart';
+import '../l10n/app_localizations.dart';
 import 'styled_dialog.dart';
 
 class NotesList extends StatelessWidget {
@@ -310,6 +311,10 @@ class _NoteListItem extends StatelessWidget {
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),
+                            if (note.conflictOf != null) ...[
+                              const SizedBox(width: AppTheme.spacingSm),
+                              _conflictChip(context),
+                            ],
                           ],
                         ),
                         const SizedBox(height: AppTheme.spacingXs),
@@ -450,6 +455,32 @@ class _NoteListItem extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  /// Marks a copy sync kept because the note was edited in two places.
+  Widget _conflictChip(BuildContext context) {
+    final label = AppLocalizations.of(context)?.translate('conflict_banner') ??
+        'Conflicted copy';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: AppTheme.warningColor.withValues(alpha: 0.15),
+        borderRadius: BorderRadius.circular(AppTheme.radiusFull),
+        border: Border.all(color: AppTheme.warningColor.withValues(alpha: 0.6)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.call_split, size: 12, color: AppTheme.warningColor),
+          const SizedBox(width: 3),
+          Text(label,
+              style: const TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w600,
+                  color: AppTheme.warningColor)),
+        ],
       ),
     );
   }

@@ -3,7 +3,9 @@ import '../models/note.dart';
 import '../models/tag.dart';
 
 class DatabaseService {
-  final DatabaseHelper _db = DatabaseHelper.instance;
+  final DatabaseHelper _db;
+
+  DatabaseService([DatabaseHelper? helper]) : _db = helper ?? DatabaseHelper.instance;
 
   Future<void> initialize() async {
     await _db.database;
@@ -51,6 +53,8 @@ class DatabaseService {
   Future<List<Note>> getTrashedNotes() async {
     return await _db.getTrashedNotes();
   }
+
+  Future<int> trashCount() => _db.trashCount();
 
   Future<List<Note>> searchNotes(String query) async {
     return await _db.searchNotes(query);

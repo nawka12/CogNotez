@@ -1,8 +1,39 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import '../models/note.dart';
 import '../services/encryption_service.dart';
+import '../services/notes_service.dart';
 import '../l10n/app_localizations.dart';
 import 'styled_dialog.dart';
+
+/// Asks for a locked note's password; returns the note opened with it, or null when cancelled. A legacy or v4 lock is
+/// sealed again as v5 (same password) on the way, so the note can sync.
+Future<({Note note, String password})?> unlockNote(BuildContext context, Note note) async {
+  Note? opened;
+  String? password;
+  // PasswordDialog pops itself after onComplete, so the result is captured here instead of popped.
+  await showDialog(
+    context: context,
+    barrierDismissible: false,
+    builder: (context) => PasswordDialog(
+      note: note,
+      isUnlocking: true,
+      onComplete: (unlocked, pass) {
+        opened = unlocked;
+        password = pass;
+      },
+    ),
+  );
+  if (opened == null || password == null) return null;
+  if (context.mounted) {
+    try {
+      await context.read<NotesService>().sealForSync(opened!, password!);
+    } catch (e) {
+      debugPrint('Could not seal ${note.id} for sync: $e');
+    }
+  }
+  return (note: opened!, password: password!);
+}
 
 class PasswordDialog extends StatefulWidget {
   final Note note;
@@ -82,6 +113,7 @@ class _PasswordDialogState extends State<PasswordDialog> {
         salt: widget.note.encryptionSalt,
         iv: widget.note.encryptionIv,
         password: password,
+        conflictOf: widget.note.conflictOf,
       );
 
       final unlockedNote = widget.note.copyWith(

@@ -2,6 +2,8 @@
 import 'package:cognotez/database/database_helper.dart';
 import 'package:cognotez/models/note.dart';
 import 'package:cognotez/models/tag.dart';
+import 'package:cognotez/services/database_service.dart';
+import 'package:cognotez/services/notes_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'helpers.dart';
@@ -197,6 +199,35 @@ void main() {
       expect((await db.getAllNotes()).map((n) => n.id), ['note-0003-aaaa']);
       expect(await db.getTrashedNotes(), isEmpty);
       expect((await raw.query('purged')).map((r) => r['id']), ['note-0001-aaaa']);
+    });
+  });
+
+  group('trash and conflicted copies in the UI service', () {
+    test('trash count follows trash, restore and purge; keeping both clears conflict_of through a normal save', () async {
+      final service = NotesService(DatabaseService(db));
+      await db.insertNote(mkNote('note-0001-aaaa'));
+      await db.insertNote(Note(
+          id: 'note-0002-copy',
+          title: 'copy',
+          content: 'x',
+          createdAt: DateTime.utc(2025),
+          updatedAt: DateTime.utc(2025),
+          conflictOf: 'note-0001-aaaa'));
+      await service.loadNotes();
+      expect(service.trashCount, 0);
+
+      await service.deleteNote('note-0001-aaaa');
+      expect(service.trashCount, 1);
+      await service.restoreNote('note-0001-aaaa');
+      expect(service.trashCount, 0);
+      await service.deleteNote('note-0001-aaaa');
+      await service.purgeNote('note-0001-aaaa');
+      expect(service.trashCount, 0);
+
+      final before = await rev('note-0002-copy');
+      await service.keepConflictedCopy('note-0002-copy');
+      expect((await row('note-0002-copy'))['conflict_of'], isNull);
+      expect((await rev('note-0002-copy')).compareTo(before), greaterThan(0));
     });
   });
 

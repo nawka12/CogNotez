@@ -81,11 +81,13 @@ class EncryptionService {
     String? salt,
     String? iv,
     required String password,
+    String? conflictOf,
   }) {
     final format = cipherFormatOf(encrypted);
     if (format != null) {
-      return openWithPassword(
-          Uint8List.fromList(utf8.encode(encrypted)), format, [id], password);
+      // A conflicted copy (§8) still carries the envelope sealed for the note it was split from.
+      return openWithPassword(Uint8List.fromList(utf8.encode(encrypted)), format,
+          [id, if (conflictOf != null) conflictOf], password);
     }
     if (salt == null || iv == null) {
       throw Exception('Note encryption data is missing');

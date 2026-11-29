@@ -9,6 +9,7 @@ class NotesService extends ChangeNotifier {
   List<Note> _allNotes = [];
   List<Note> _filteredNotes = [];
   List<Tag> _tags = [];
+  int _trashCount = 0;
   String? _selectedFolder;
   String _searchQuery = '';
 
@@ -25,11 +26,13 @@ class NotesService extends ChangeNotifier {
   List<Note> get notes => _filteredNotes;
   List<Note> get allNotes => _allNotes;
   List<Tag> get tags => _tags;
+  int get trashCount => _trashCount;
   String? get selectedFolder => _selectedFolder;
   String get searchQuery => _searchQuery;
 
   Future<void> loadNotes() async {
     _allNotes = await _databaseService.getAllNotes();
+    _trashCount = await _databaseService.trashCount();
     _sortNotes();
     _applyFilters();
     notifyListeners();
@@ -77,12 +80,27 @@ class NotesService extends ChangeNotifier {
 
   Future<void> purgeNote(String id) async {
     await _databaseService.purgeNote(id);
+    await loadNotes();
     onLocalChange?.call();
   }
 
   Future<void> emptyTrash() async {
     await _databaseService.emptyTrash();
+    await loadNotes();
     onLocalChange?.call();
+  }
+
+  /// Keep both: the conflicted copy becomes a note of its own and syncs as one.
+  Future<void> keepConflictedCopy(String id) async {
+    final note = await _databaseService.getNoteById(id);
+    if (note != null) await updateNote(note.copyWith(clearConflictOf: true));
+  }
+
+  /// A note unlocked with its password whose lock sync cannot carry yet (legacy or v4) is sealed again as v5 with
+  /// the same password. The content does not change, so neither does `updatedAt`.
+  Future<void> sealForSync(Note unlocked, String password) async {
+    if ((unlocked.cipherFormat == 'v5' && unlocked.conflictOf == null) || unlocked.deletedAt != null) return;
+    await updateNote(unlocked, password: password);
   }
 
   Future<void> searchNotes(String query) async {

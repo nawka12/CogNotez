@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../l10n/app_localizations.dart';
+import '../utils/app_theme.dart';
 
 /// A unified, premium styled dialog for the application.
 class StyledDialog extends StatelessWidget {
@@ -104,4 +106,29 @@ class StyledDialog extends StatelessWidget {
     }
     return spacedActions;
   }
+}
+
+/// Asks "Delete forever?" style questions; true when confirmed.
+Future<bool> confirmDestructive(BuildContext context, {required String title, required String ok}) async {
+  final loc = AppLocalizations.of(context)!;
+  return await showDialog<bool>(
+        context: context,
+        builder: (context) => StyledDialog(
+          title: title,
+          message: loc.translate('trash_undone'),
+          isDestructive: true,
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(loc.cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              style: FilledButton.styleFrom(backgroundColor: AppTheme.errorColor),
+              child: Text(ok),
+            ),
+          ],
+        ),
+      ) ??
+      false;
 }

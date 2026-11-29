@@ -383,6 +383,7 @@ class DatabaseHelper {
           salt: old['encryption_salt'] as String?,
           iv: old['encryption_iv'] as String?,
           password: password,
+          conflictOf: old['conflict_of'] as String?,
         );
       } catch (_) {
         // not this password: a changed envelope is a re-lock the caller sealed, otherwise the plaintext stays as is
@@ -394,7 +395,8 @@ class DatabaseHelper {
         cipher = old['encrypted_content'] as String;
         salt = old['encryption_salt'] as String?;
         iv = old['encryption_iv'] as String?;
-        if (before != plain) {
+        // a legacy or v4 lock, or a conflicted copy still sealed for its original, is sealed again as v5 for this id
+        if (before != plain || old['cipher_format'] != 'v5' || old['conflict_of'] != null) {
           cipher = utf8.decode(await sealV5(note.id, plain, password));
           salt = iv = '';
         }
@@ -520,6 +522,13 @@ class DatabaseHelper {
         db,
         await db.query('notes',
             where: 'deleted_at IS NOT NULL', orderBy: 'deleted_at DESC'));
+  }
+
+  Future<int> trashCount() async {
+    final db = await database;
+    return Sqflite.firstIntValue(await db
+            .rawQuery('SELECT COUNT(*) FROM notes WHERE deleted_at IS NOT NULL')) ??
+        0;
   }
 
   Future<Note?> getNoteById(String id) async {

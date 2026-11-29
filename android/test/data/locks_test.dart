@@ -5,7 +5,9 @@ import 'dart:typed_data';
 
 import 'package:cognotez/database/database_helper.dart';
 import 'package:cognotez/models/note.dart';
+import 'package:cognotez/services/database_service.dart';
 import 'package:cognotez/services/encryption_service.dart';
+import 'package:cognotez/services/notes_service.dart';
 import 'package:cognotez/sync/crypto.dart';
 import 'package:cognotez/sync/notecrypto.dart';
 import 'package:crypto/crypto.dart' as c;
@@ -183,6 +185,70 @@ void main() {
       final r = await row(note.id);
       expect(r['cipher_format'], 'v5');
       expect(await EncryptionService.decryptNote(id: note.id, encrypted: r['encrypted_content'] as String, password: pw), '$plain more');
+    });
+
+    test('unlocking a v4 note re-seals it as v5 with the same password, without touching the content, once', () async {
+      final v4 = fx['v4'] as Map<String, dynamic>;
+      pbkdf2Sha256 = (p, s, iter, len) => iter <= 210000 ? realKdf(p, s, iter, len) : fakeKdf(p, s, iter, len);
+      await (await db.database).insert('notes', {
+        'id': 'v4-unlock-note1',
+        'title': 'desktop',
+        'content': '',
+        'created_at': '2024-01-01T00:00:00.000',
+        'updated_at': '2024-01-01T00:00:00.000',
+        'is_password_protected': 1,
+        'encrypted_content': v4['cipher'],
+        'cipher_format': 'v4',
+        'rev': '0000000000001-0000-aaaaaaaa',
+      });
+      final service = NotesService(DatabaseService(db));
+      var note = (await db.getNoteById('v4-unlock-note1'))!;
+      expect(note.cipherFormat, 'v4');
+      final plain = await EncryptionService.decryptNote(id: note.id, encrypted: note.encryptedContent!, password: pw);
+
+      await service.sealForSync(note.copyWith(content: plain), pw);
+      final r = await row(note.id);
+      expect(r['cipher_format'], 'v5');
+      expect(r['content'], '');
+      expect(r['is_password_protected'], 1);
+      expect(r['updated_at'], '2024-01-01T00:00:00.000');
+      expect((r['rev'] as String).compareTo('0000000000001-0000-aaaaaaaa'), greaterThan(0));
+      expect(await EncryptionService.decryptNote(id: note.id, encrypted: r['encrypted_content'] as String, password: pw), plain);
+
+      // already v5: unlocking again changes nothing
+      note = (await db.getNoteById(note.id))!;
+      await service.sealForSync(note.copyWith(content: plain), pw);
+      expect(await row(note.id), r);
+    });
+
+    test('a locked conflicted copy opens with the original id, and unlocking re-seals it for its own id', () async {
+      pbkdf2Sha256 = fakeKdf;
+      final sealed = utf8.decode(await sealV5('original-note1', 'loser body', pw));
+      await (await db.database).insert('notes', {
+        'id': 'ccopy-note1',
+        'title': 'x (conflicted copy)',
+        'content': '',
+        'created_at': '2024-01-01T00:00:00.000',
+        'updated_at': '2024-01-01T00:00:00.000',
+        'is_password_protected': 1,
+        'encrypted_content': sealed,
+        'cipher_format': 'v5',
+        'conflict_of': 'original-note1',
+        'rev': '0000000000001-0000-aaaaaaaa',
+      });
+      final service = NotesService(DatabaseService(db));
+      final note = (await db.getNoteById('ccopy-note1'))!;
+      await expectLater(EncryptionService.decryptNote(id: note.id, encrypted: sealed, password: pw), throwsA(anything));
+      final plain = await EncryptionService.decryptNote(
+          id: note.id, encrypted: sealed, password: pw, conflictOf: note.conflictOf);
+      expect(plain, 'loser body');
+
+      await service.sealForSync(note.copyWith(content: plain), pw);
+      final r = await row(note.id);
+      expect(r['content'], '');
+      expect(r['conflict_of'], 'original-note1');
+      expect(await EncryptionService.decryptNote(id: note.id, encrypted: r['encrypted_content'] as String, password: pw),
+          'loser body');
     });
 
     test('the legacy Android format still unlocks, and re-locking makes it syncable', () async {

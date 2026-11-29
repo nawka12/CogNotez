@@ -19,6 +19,7 @@ import '../services/media_storage_service.dart';
 import '../widgets/find_replace_dialog.dart';
 import '../widgets/password_dialog.dart';
 import '../widgets/styled_dialog.dart';
+import '../widgets/note_banners.dart';
 import '../widgets/ai_conversation_panel.dart';
 import '../l10n/app_localizations.dart';
 
@@ -74,6 +75,10 @@ class _NoteEditorScreenState extends State<NoteEditorScreen>
   /// The note as this editor last loaded or saved it. Saves write only what differs from it, on top of the current
   /// database row, so a change that sync applied meanwhile (pin, tags, title...) is not overwritten.
   late Note _base;
+
+  /// For a conflicted copy: the note it was split from (null when that note is gone), once looked up.
+  Note? _original;
+  bool _originalLoaded = false;
   StreamSubscription<List<String>>? _syncSub;
   final ExportService _exportService = ExportService();
 
@@ -126,6 +131,84 @@ class _NoteEditorScreenState extends State<NoteEditorScreen>
 
     _saveState();
     _startAutoSave();
+    _loadOriginal();
+  }
+
+  /// A trashed note is read-only; restore it to edit.
+  bool get _trashed => _currentNote.deletedAt != null;
+
+  Future<void> _loadOriginal() async {
+    final id = _currentNote.conflictOf;
+    if (id == null) return;
+    final original = await Provider.of<DatabaseService>(context, listen: false).getNoteById(id);
+    if (!mounted) return;
+    setState(() {
+      _original = original;
+      _originalLoaded = true;
+    });
+  }
+
+  Future<void> _openOriginal() async {
+    var original = _original;
+    if (original == null) return;
+    String? password;
+    if (_hasChanges) await _performAutoSave();
+    if (original.isPasswordProtected && original.encryptedContent != null) {
+      if (!mounted) return;
+      final unlocked = await unlockNote(context, original);
+      if (unlocked == null) return;
+      original = unlocked.note;
+      password = unlocked.password;
+    }
+    if (!mounted) return;
+    final opened = original;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => NoteEditorScreen(note: opened, isNew: false, password: password)),
+    );
+  }
+
+  Future<void> _keepBoth() async {
+    await Provider.of<NotesService>(context, listen: false).keepConflictedCopy(_base.id);
+    if (!mounted) return;
+    setState(() {
+      _currentNote = _currentNote.copyWith(clearConflictOf: true);
+      _base = _base.copyWith(clearConflictOf: true);
+    });
+    _showMessage(AppLocalizations.of(context)!.translate('conflict_kept'));
+  }
+
+  /// Trashes this copy and leaves the editor, with the toast shown on the screen below.
+  Future<void> _trashCopy() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+    final toast = AppLocalizations.of(context)!.translate('conflict_trashed');
+    _hasChanges = false;
+    await Provider.of<NotesService>(context, listen: false).deleteNote(_base.id);
+    messenger.showSnackBar(SnackBar(content: Text(toast)));
+    navigator.pop();
+  }
+
+  Future<void> _restoreNote() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+    final toast = AppLocalizations.of(context)!.translate('trash_restored');
+    await Provider.of<NotesService>(context, listen: false).restoreNote(_base.id);
+    messenger.showSnackBar(SnackBar(content: Text(toast)));
+    navigator.pop();
+  }
+
+  Future<void> _deleteForever() async {
+    final loc = AppLocalizations.of(context)!;
+    if (!await confirmDestructive(context, title: loc.translate('trash_delete_title'), ok: loc.translate('trash_delete'))) {
+      return;
+    }
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+    await Provider.of<NotesService>(context, listen: false).purgeNote(_base.id);
+    messenger.showSnackBar(SnackBar(content: Text(loc.translate('trash_deleted'))));
+    navigator.pop();
   }
 
   @override
@@ -1490,6 +1573,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen>
   }
 
   Widget _buildContent() {
+    if (_trashed) return _buildPreview();
     switch (_viewMode) {
       case ViewMode.edit:
         return _buildEditor();
@@ -1562,13 +1646,14 @@ class _NoteEditorScreenState extends State<NoteEditorScreen>
           ),
           title: TextField(
             controller: _titleController,
+            readOnly: _trashed,
             decoration: const InputDecoration(
               hintText: 'Untitled note...',
               border: InputBorder.none,
             ),
             style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
           ),
-          actions: [
+          actions: _trashed ? null : [
             // View mode toggle
             IconButton(
               icon: Icon(_getViewModeIcon()),
@@ -1762,6 +1847,17 @@ class _NoteEditorScreenState extends State<NoteEditorScreen>
                   // Handled internally by FindReplaceDialog
                 },
               ),
+            if (_trashed)
+              TrashBanner(onRestore: _restoreNote, onDelete: _deleteForever)
+            else if (_currentNote.conflictOf != null && _originalLoaded)
+              ConflictBanner(
+                originalTitle: _original == null
+                    ? null
+                    : (_original!.title.isEmpty ? 'Untitled' : _original!.title),
+                onOpenOriginal: _openOriginal,
+                onKeepBoth: _keepBoth,
+                onTrash: _trashCopy,
+              ),
             // Tag chips display
             if (_currentNote.tags.isNotEmpty)
               Container(
@@ -1779,7 +1875,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen>
                     return Chip(
                       label: Text(tag?.name ?? 'Unknown'),
                       deleteIcon: const Icon(Icons.close, size: 16),
-                      onDeleted: () {
+                      onDeleted: _trashed ? null : () {
                         setState(() {
                           final newTags = List<String>.from(_currentNote.tags)
                             ..remove(tagId);

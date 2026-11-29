@@ -105,6 +105,7 @@ class Note {
     DateTime? deletedAt,
     bool? archived,
     bool clearEncryption = false,
+    bool clearConflictOf = false,
   }) {
     return Note(
       id: id ?? this.id,
@@ -128,7 +129,7 @@ class Note {
       rev: rev,
       archived: archived ?? this.archived,
       deletedAt: deletedAt ?? this.deletedAt,
-      conflictOf: conflictOf,
+      conflictOf: clearConflictOf ? null : conflictOf,
       cipherFormat: cipherFormat,
     );
   }
