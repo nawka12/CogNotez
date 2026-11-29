@@ -1,6 +1,6 @@
 # v5 status / handoff
 
-*Updated 2026-11-28. The branch is `v5`; code lives in `desktop-v5/`. v4 in `desktop/` is untouched.*
+*Updated 2026-11-29. The branch is `v5`; code lives in `desktop-v5/`. v4 in `desktop/` is untouched.*
 
 ## Done (committed)
 | Commit | Milestone |
@@ -55,6 +55,16 @@ The Rust + GPUI port (branch `v5-gpui`, `desktop-rs/`) is on hold; Electron stay
 - **Claude (subscription) provider** (`src/main/ai/claude.ts`, commit `4fc4439`): runs the user's own Claude Code CLI with `--safe-mode`, no tools and no saved session; note text goes on stdin only; it runs in `<userData>/claude-cwd` (0700). Sign in/out through `claude auth`, the model list through the CLI's `initialize` request (costs no usage), effort levels limited to what each model supports, 5-hour/weekly usage under the Companion. It stores the same `sys.ai_config` shape as the Rust build (`"claude-code"`, `effort`). `COGNOTEZ_CLAUDE_BIN` works only in unpackaged runs; tests use `tests/fixtures/fake-claude.ts`.
 - **Palette:** "Sync now" (while sync is set up and unlocked) and "Sync settings" (commit `c29cb55`).
 
+## Ported from v4 (2026-11-29)
+From a v4 ↔ v5 gap review; each milestone has an e2e script under `tests/e2e/` (run after `npm run build`, `TMPDIR=<short dir>`).
+- **Menus and shortcuts** (`72a4a4b`): translated app menu built in the renderer from one command table (`state/commands.ts`), main validates (`guards.menuItems`) and renders it (`main/menu.ts`). Right-click menu (`state/contextMenu.ts`): spelling suggestions + Add to dictionary, cut/copy/paste, AI edit actions in the editor. Ctrl+N/S/O/, F1 (shortcut list), Ctrl+Shift+M, Ctrl+H (Cmd+Alt+F on macOS); zoom/fullscreen in View. Find/replace panel translated. `menu.mjs`: menu accelerators fire only while the window has OS focus, so don't use another window during the run.
+- **Tags** (`c61f82b`): right-click a tag → Rename / Delete (tag and sub-tags, every note incl. trashed and locked; rename onto an existing tag merges). Bumps `rev`, keeps `updated_at`. "Untagged" row in the tag tree and the palette. `tags.mjs`.
+- **Sync before quit** (`9adc4ea`): closing with unsynced local changes runs one round (≤ 10 s) behind a "Syncing your changes…" overlay with Quit now; nothing pending = instant close. `sync-quit.mjs`.
+- **Media and tabs** (`bd3adfc`): Insert image, video or audio… (Edit menu, right-click, palette; main reads the files, 50 MB cap); tab middle-click closes, drag reorders. `media-tabs.mjs`.
+- **Not verified on real hardware:** clicking native menus/popups (CDP can't), spelling replacement inside CodeMirror, macOS key behaviour, a native tab drag.
+
+**v4 gaps still open** (smaller): AI generate from a prompt, regenerate an answer, Ask AI about a selection (chat always gets the whole note), per-action AI shortcuts, copy note to clipboard, resizable sidebar, clear all AI conversations, SearXNG max results, auto-sync / sync-on-startup toggles, encryption choice after setup, a filtered/sorted search list in the sidebar (search is palette-only, 30 hits). Creating an empty tag doesn't fit v5's model (tags exist only on notes).
+
 ## Acceptance run on the packaged AppImage (2026-10-13)
 On scratch copies of the real data, launched like a user (sandbox on, no `--no-sandbox`):
 - **Upgrade of the existing v5 DB (schema 1 → 2):** 162 notes, 9 locked, 2 pinned, 10 tags, 21 media, identical id/title set, search and media intact. A pre-migration copy now lands in Backups first.
@@ -71,7 +81,7 @@ On scratch copies of the real data, launched like a user (sandbox on, no `--no-s
 - **Android:** audit, then port Sync v2 against `docs/v5/sync-v2-fixtures/`.
 
 ## Follow-up list (small)
-- **Main-process strings are English:** sync/Google error messages, file-dialog filter names, the default Electron menu, "Untitled" in exports. The conflicted-copy title suffix is written into synced data, so translating it is a protocol decision.
+- **Main-process strings are English:** sync/Google error messages, file-dialog filter names, "Untitled" in exports (the app menu is translated now). The conflicted-copy title suffix is written into synced data, so translating it is a protocol decision.
 - **Locked note, unsaved text on quit:** the close-tab warning exists, but quitting the app while a re-locked note holds unsaved text still drops it (memory only).
 - **Markdown re-import** is not idempotent: importing the same `.md` twice makes two notes.
 - **Sync, startup clock corner:** at startup the store receives only the greatest rev; this device's own far-future revs from a past wrong clock are received at the first round.
