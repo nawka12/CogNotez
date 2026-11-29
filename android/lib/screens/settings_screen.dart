@@ -417,7 +417,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           children: [
             ListTile(
               leading: const Icon(Icons.account_circle_outlined),
-              title: Text(account ?? (loc?.translate('sync_google_account') ?? 'Google account')),
+              title: Text(account ?? (loc?.translate('sync_google_account') ?? 'Google account'),
+                  maxLines: 1, overflow: TextOverflow.ellipsis),
               trailing: sync.enabled
                   ? null
                   : account == null
