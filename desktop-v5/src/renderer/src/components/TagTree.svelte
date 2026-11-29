@@ -13,9 +13,17 @@
   )
   const untagged = $derived(library.all.filter((n) => !n.tags.length).length)
   const active = $derived(ui.filter.kind === 'tag' ? ui.filter.tag.toLowerCase() : null)
+
+  // Expanded or collapsed, remembered across restarts.
+  let open = $state(true)
+  window.api.settings.get('ui.tags_open').then((v) => (open = v !== false)).catch(() => undefined)
+  const save = (e: Event): void => {
+    open = (e.currentTarget as HTMLDetailsElement).open
+    window.api.settings.set('ui.tags_open', open).catch(() => undefined)
+  }
 </script>
 
-<details class="tags" open>
+<details class="tags" {open} ontoggle={save}>
   <summary>{t('tags.title')} <Icon name="chev" /></summary>
   <ul>
     {#each rows as r (r.path)}
