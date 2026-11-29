@@ -11,6 +11,7 @@
   import { backupNow, exportAll, exportNote, importFiles, openSettings } from '../state/data'
   import { importFromFile, importFromV4 } from '../state/importer.svelte'
   import { library } from '../state/library.svelte'
+  import { canInsertMedia, insertMedia } from '../state/media'
   import { openSyncSettings, sync } from '../state/sync.svelte'
   import { openNote, tabs } from '../state/tabs.svelte'
   import { addTemplate, builtins, loadTemplates, newFromTemplate, templates } from '../state/templates.svelte'
@@ -83,6 +84,7 @@
           ]
         : []),
       a('export-all', t('palette.exportAll'), () => void exportAll()),
+      ...(canInsertMedia() ? [a('insert-media', t('menu.insertMedia'), () => void insertMedia())] : []),
       a('import-files', t('palette.importFiles'), () => void importFiles()),
       a('backup-now', t('palette.backupNow'), () => void backupNow()),
       a('sync-settings', t('palette.syncSettings'), openSyncSettings),

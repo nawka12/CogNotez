@@ -4,6 +4,7 @@ import { t } from '../i18n'
 import { askDeleteTag, askRenameTag } from './actions'
 import { aiReady } from './aiedit.svelte'
 import { commandItem, runCommand } from './commands'
+import { canInsertMedia } from './media'
 import { tabs } from './tabs.svelte'
 
 const sep: MenuItemSpec = { type: 'separator' }
@@ -40,6 +41,7 @@ async function show(p: ContextMenuParams): Promise<void> {
     const ids = p.selectionText.trim() ? (['ai.rewrite', 'ai.fix', 'ai.translate'] as const) : (['ai.continue'] as const)
     group(ids.map((id) => commandItem(id, false)))
   }
+  if (target instanceof Element && target.closest('.cm-editor') && canInsertMedia()) group([commandItem('edit.insert-media', false)])
   if (!items.length) return
   const id = await window.api.app.popup(items)
   if (!id) return

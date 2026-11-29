@@ -85,6 +85,14 @@ export interface MediaRef {
   hash: string
   /** Put this in Markdown, e.g. `![](cognotez-media://<sha256>)`. */
   url: string
+  /** One of the types `media.importBytes` accepts; tells the editor whether to write an image, video or audio embed. */
+  mime: string
+}
+
+/** What `media.pick` stored, and the files it left out (`reason` is a short English phrase). */
+export interface MediaPick {
+  refs: MediaRef[]
+  skipped: { name: string; reason: string }[]
 }
 
 export interface BackupInfo {
@@ -420,6 +428,8 @@ export interface Api {
   media: {
     /** Stores bytes content-addressed under userData/media. */
     importBytes(bytes: Uint8Array, mime: string): Promise<MediaRef>
+    /** File dialog for images, video and audio (max 50 MB each); main reads and stores them. Cancel gives no refs. */
+    pick(): Promise<MediaPick>
   }
   /** Returns an unsubscribe function. */
   onNotesChanged(cb: (e: NotesChanged) => void): () => void

@@ -125,7 +125,8 @@ const api: Api = {
     }
   },
   media: {
-    importBytes: (bytes, mime) => call('media:importBytes', bytes, mime)
+    importBytes: (bytes, mime) => call('media:importBytes', bytes, mime),
+    pick: () => call('media:pick')
   },
   onFlushRequest(cb) {
     const listener = (): void => {

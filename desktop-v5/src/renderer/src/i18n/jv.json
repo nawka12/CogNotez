@@ -112,6 +112,7 @@
   "toast.lockRemoved": "Kunci dibusek",
   "toast.imageUnavailable": "Impor gambar durung kasedhiya.",
   "toast.imageFailed": "Ora bisa ngimpor gambar.",
+  "toast.mediaSkipped": "{n} berkas dilewati (jinis ora didukung utawa luwih saka 50 MB).",
 
   "settings.title": "Setelan",
   "settings.back": "Bali menyang cathetan",
@@ -494,6 +495,7 @@
   "menu.paste": "Tempel",
   "menu.selectAll": "Pilih kabeh",
   "menu.find": "Goleki",
+  "menu.insertMedia": "Sisipaken gambar, video, utawa audio…",
   "menu.replace": "Ganti",
   "menu.zoomIn": "Perbesaren",
   "menu.zoomOut": "Perkecilen",

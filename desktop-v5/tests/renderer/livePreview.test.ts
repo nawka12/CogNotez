@@ -189,6 +189,16 @@ describe('live preview: HTML blocks', () => {
     expect(html).toContain('cognotez-media://abc')
     for (const bad of ['<script', 'onerror', '<iframe']) expect(html).not.toContain(bad)
   })
+  it('render the video and audio embeds the file picker inserts', () => {
+    for (const [tag, src] of [['video', '<video controls src="cognotez-media://abc"></video>'], ['audio', '<audio controls src="cognotez-media://abc"></audio>']] as const) {
+      for (const doc of [src + '\n\nz', 'before\n\n' + src + '\n\nz']) {
+        const el = hidden(make(doc)).find((h) => h.text === src)!.widget!.toDOM(null as never)
+        const m = el.querySelector<HTMLMediaElement>(tag)!
+        expect(m.controls).toBe(true)
+        expect(m.getAttribute('src')).toBe('cognotez-media://abc')
+      }
+    }
+  })
   it('render v4 video embeds with controls, also when they continue a paragraph', () => {
     const v4 = '<video width="100%">\n  <source src="cognotez-media://abc" type="video/mp4">\n  Your browser does not support the video tag.\n</video>'
     for (const src of [v4, 'Clip:\n' + v4, '<video><source src="cognotez-media://abc"></video>']) {

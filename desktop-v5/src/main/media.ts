@@ -1,10 +1,10 @@
 // Content-addressed media: userData/media/<sha256> (no extension) + a `media` row for the mime.
 // Electron-free so tests run in plain Node; the protocol wiring lives in index.ts.
 import { createHash, randomUUID } from 'node:crypto'
-import { createReadStream, mkdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { createReadStream, lstatSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
 import { Readable } from 'node:stream'
-import type { MediaRef } from '../shared/api'
+import type { MediaPick, MediaRef } from '../shared/api'
 import type { Db } from './store/db'
 
 export const MAX_MEDIA_BYTES = 50 * 1024 * 1024
@@ -24,6 +24,9 @@ const EXT_MIME: Record<string, string> = {
   mov: 'video/quicktime', mp3: 'audio/mpeg', ogg: 'audio/ogg', oga: 'audio/ogg', wav: 'audio/wav',
   m4a: 'audio/mp4', pdf: 'application/pdf'
 }
+
+/** File-picker filter: the extensions whose type `importBytes` accepts. */
+export const MEDIA_EXTENSIONS: string[] = Object.entries(EXT_MIME).filter(([, m]) => ALLOWED_MIMES.has(m)).map(([e]) => e)
 
 const ascii = (b: Uint8Array, from: number, to: number): string => Buffer.from(b.subarray(from, to)).toString('latin1')
 
@@ -98,13 +101,40 @@ export function createMedia(dir: string, db: Db, wall: () => number = Date.now) 
     return hash
   }
 
+  function put(bytes: Uint8Array, mime: string): MediaRef {
+    const hash = store(bytes)
+    db.prepare('INSERT OR IGNORE INTO media(hash, mime, bytes, created_at) VALUES (?, ?, ?, ?)').run(hash, mime, bytes.length, wall())
+    return { hash, url: `${MEDIA_SCHEME}://${hash}`, mime }
+  }
+
   function importBytes(bytes: unknown, mime: unknown): MediaRef {
     if (!(bytes instanceof Uint8Array)) throw new Error('invalid argument: bytes must be a Uint8Array')
     if (bytes.length === 0 || bytes.length > MAX_MEDIA_BYTES) throw new Error('invalid argument: bytes must be 1 byte to 50 MB')
     if (typeof mime !== 'string' || !ALLOWED_MIMES.has(mime)) throw new Error('invalid argument: mime type is not allowed')
-    const hash = store(bytes)
-    db.prepare('INSERT OR IGNORE INTO media(hash, mime, bytes, created_at) VALUES (?, ?, ?, ?)').run(hash, mime, bytes.length, wall())
-    return { hash, url: `${MEDIA_SCHEME}://${hash}` }
+    return put(bytes, mime)
+  }
+
+  /** Files the user picked: read here (no bytes over IPC), type from the content, bad ones skipped and reported. */
+  function importFiles(paths: string[]): MediaPick {
+    const refs: MediaRef[] = []
+    const skipped: MediaPick['skipped'] = []
+    for (const path of paths) {
+      const name = basename(path)
+      try {
+        const st = lstatSync(path)
+        if (!st.isFile() || st.size === 0) skipped.push({ name, reason: 'not a file' })
+        else if (st.size > MAX_MEDIA_BYTES) skipped.push({ name, reason: 'over 50 MB' })
+        else {
+          const bytes = new Uint8Array(readFileSync(path))
+          const mime = sniffMime(bytes) // content only: a text file named .png is not an image
+          if (ALLOWED_MIMES.has(mime)) refs.push(put(bytes, mime))
+          else skipped.push({ name, reason: 'unsupported type' })
+        }
+      } catch {
+        skipped.push({ name, reason: 'unreadable' })
+      }
+    }
+    return { refs, skipped }
   }
 
   /** Handler for `protocol.handle`. Only a 64-hex hash that has a `media` row is ever turned into a path. */
@@ -154,7 +184,7 @@ export function createMedia(dir: string, db: Db, wall: () => number = Date.now) 
     return new Response(body, { status, headers })
   }
 
-  return { dir, store, importBytes, serve }
+  return { dir, store, importBytes, importFiles, serve }
 }
 
 export type Media = ReturnType<typeof createMedia>

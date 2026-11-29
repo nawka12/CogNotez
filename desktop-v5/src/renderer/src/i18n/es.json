@@ -113,6 +113,8 @@
   "toast.lockRemoved": "Bloqueo quitado",
   "toast.imageUnavailable": "La importación de imágenes aún no está disponible.",
   "toast.imageFailed": "No se pudo importar la imagen.",
+  "toast.mediaSkipped": "Se omitieron {n} archivos (tipo no compatible o más de 50 MB).",
+  "toast.mediaSkipped_one": "Se omitió 1 archivo (tipo no compatible o más de 50 MB).",
 
   "settings.title": "Configuración",
   "settings.back": "Volver a las notas",
@@ -502,6 +504,7 @@
   "menu.paste": "Pegar",
   "menu.selectAll": "Seleccionar todo",
   "menu.find": "Buscar",
+  "menu.insertMedia": "Insertar imagen, video o audio…",
   "menu.replace": "Reemplazar",
   "menu.zoomIn": "Acercar",
   "menu.zoomOut": "Alejar",

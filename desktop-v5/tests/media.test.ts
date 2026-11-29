@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createMedia, MAX_MEDIA_BYTES, sniffMime } from '../src/main/media'
+import { createMedia, MAX_MEDIA_BYTES, MEDIA_EXTENSIONS, sniffMime } from '../src/main/media'
 import type { Media } from '../src/main/media'
 import { memStore } from './helpers'
 
@@ -23,7 +23,7 @@ describe('media', () => {
   it('importBytes stores <sha256> without extension, writes a row, and is idempotent', () => {
     const ref = media.importBytes(new Uint8Array(PNG), 'image/png')
     const hash = createHash('sha256').update(PNG).digest('hex')
-    expect(ref).toEqual({ hash, url: `cognotez-media://${hash}` })
+    expect(ref).toEqual({ hash, url: `cognotez-media://${hash}`, mime: 'image/png' })
     expect(readFileSync(join(dir, 'media', hash))).toEqual(PNG)
     expect(readdirSync(join(dir, 'media'))).toEqual([hash]) // no temp files left behind
     expect(media.importBytes(new Uint8Array(PNG), 'image/png')).toEqual(ref)
@@ -37,6 +37,37 @@ describe('media', () => {
     expect(() => media.importBytes(new Uint8Array(3), 'text/html')).toThrow(/mime/)
     expect(() => media.importBytes(new Uint8Array(3), 5)).toThrow(/mime/)
     expect(db.prepare('SELECT count(*) AS c FROM media').get()).toEqual({ c: 0 })
+  })
+
+  it('importFiles reads files itself, sniffs the type, and skips what it cannot use', () => {
+    const put = (name: string, bytes: Uint8Array): string => {
+      const p = join(dir, name)
+      writeFileSync(p, bytes)
+      return p
+    }
+    const mp4 = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftypisom'), Buffer.alloc(16)])
+    const big = join(dir, 'big.mp4')
+    writeFileSync(big, Buffer.alloc(MAX_MEDIA_BYTES + 1))
+    const r = media.importFiles([
+      put('a.png', PNG), put('clip.mp4', mp4), put('liar.png', Buffer.from('not an image')), put('empty.png', Buffer.alloc(0)),
+      big, join(dir, 'missing.png'), dir
+    ])
+    const hash = createHash('sha256').update(PNG).digest('hex')
+    expect(r.refs.map((x) => x.mime)).toEqual(['image/png', 'video/mp4'])
+    expect(r.refs[0]).toEqual({ hash, url: `cognotez-media://${hash}`, mime: 'image/png' })
+    expect(readFileSync(join(dir, 'media', hash))).toEqual(PNG)
+    expect(r.skipped).toEqual([
+      { name: 'liar.png', reason: 'unsupported type' }, { name: 'empty.png', reason: 'not a file' },
+      { name: 'big.mp4', reason: 'over 50 MB' }, { name: 'missing.png', reason: 'unreadable' }, { name: expect.any(String), reason: 'not a file' }
+    ])
+    expect(db.prepare('SELECT count(*) AS c FROM media').get()).toEqual({ c: 2 })
+    expect(media.importFiles([])).toEqual({ refs: [], skipped: [] })
+  })
+
+  it('offers exactly the extensions of the allowed types in the file dialog', () => {
+    expect(MEDIA_EXTENSIONS).toEqual(expect.arrayContaining(['png', 'jpg', 'mp4', 'webm', 'mp3', 'ogg', 'wav']))
+    expect(MEDIA_EXTENSIONS).not.toEqual(expect.arrayContaining(['pdf']))
+    expect(MEDIA_EXTENSIONS).not.toContain('mov')
   })
 
   it('serves stored files with the right mime and hardening headers', async () => {

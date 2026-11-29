@@ -1,12 +1,34 @@
 <script lang="ts">
   import { t } from '../i18n'
   import { activeTabId } from '../lib/tabs'
-  import { closeTab, openNote, tabs } from '../state/tabs.svelte'
+  import { closeTab, moveTab, openNote, tabs } from '../state/tabs.svelte'
   import { ui } from '../state/ui.svelte'
   import Icon from './Icon.svelte'
 
   // No tab looks selected while Settings is shown; the current one keeps tabindex 0 so the list stays reachable.
   const active = $derived(activeTabId(ui.view, tabs.currentId))
+
+  /** The tab being dragged, and the tab it hovers with the side the marker is on. Only tab drags set `id`, so file drags pass through. */
+  let drag = $state<{ id: string; over: string | null; after: boolean } | null>(null)
+
+  function ondragover(e: DragEvent, id: string): void {
+    if (!drag) return
+    e.preventDefault()
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    drag = { id: drag.id, over: id, after: e.clientX > r.left + r.width / 2 }
+  }
+  function ondrop(e: DragEvent): void {
+    if (!drag) return
+    e.preventDefault()
+    e.stopPropagation()
+    const { id, over, after } = drag
+    drag = null
+    const from = tabs.list.findIndex((d) => d.id === id)
+    const target = tabs.list.findIndex((d) => d.id === over)
+    if (from < 0 || target < 0) return
+    const slot = target + (after ? 1 : 0) // the gap the pointer is in, counted before the dragged tab leaves
+    moveTab(from, slot > from ? slot - 1 : slot)
+  }
 
   /** Left/Right move between tabs, as a tablist should. */
   function onkey(e: KeyboardEvent, i: number): void {
@@ -23,7 +45,28 @@
 <div class="tabs" role="tablist" aria-label={t('tabs.label')}>
   {#each tabs.list as d, i (d.id)}
     {@const title = d.title || t('untitled')}
-    <div class="tab">
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div
+      class="tab"
+      draggable="true"
+      data-drop={drag?.over === d.id && drag.id !== d.id ? (drag.after ? 'after' : 'before') : undefined}
+      onmousedown={(e) => e.button === 1 && e.preventDefault()}
+      onauxclick={(e) => {
+        if (e.button !== 1) return
+        e.preventDefault()
+        closeTab(d.id)
+      }}
+      ondragstart={(e) => {
+        drag = { id: d.id, over: null, after: false }
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = 'move'
+          e.dataTransfer.setData('application/x-cognotez-tab', d.id)
+        }
+      }}
+      ondragover={(e) => ondragover(e, d.id)}
+      {ondrop}
+      ondragend={() => (drag = null)}
+    >
       <button
         class="tab-open"
         id="tab-{d.id}"
@@ -77,6 +120,12 @@
   }
   .tab-open[aria-selected='true'] {
     color: var(--ink);
+  }
+  .tab[data-drop='before'] {
+    box-shadow: inset 2px 0 0 var(--accent);
+  }
+  .tab[data-drop='after'] {
+    box-shadow: inset -2px 0 0 var(--accent);
   }
   .tab:has([aria-selected='true'])::after {
     content: '';

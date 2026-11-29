@@ -113,6 +113,8 @@
   "toast.lockRemoved": "Lock removed",
   "toast.imageUnavailable": "Image import isn't available yet.",
   "toast.imageFailed": "Couldn't import the image.",
+  "toast.mediaSkipped": "{n} files skipped (unsupported type or over 50 MB).",
+  "toast.mediaSkipped_one": "1 file skipped (unsupported type or over 50 MB).",
 
   "settings.title": "Settings",
   "settings.back": "Back to notes",
@@ -502,6 +504,7 @@
   "menu.paste": "Paste",
   "menu.selectAll": "Select all",
   "menu.find": "Find",
+  "menu.insertMedia": "Insert image, video or audio…",
   "menu.replace": "Replace",
   "menu.zoomIn": "Zoom in",
   "menu.zoomOut": "Zoom out",

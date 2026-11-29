@@ -316,6 +316,15 @@ export function closeTab(id: string, force = false): void {
   if (tabs.currentId === id) tabs.currentId = (list[i] ?? list[i - 1])?.id ?? null
 }
 
+/** Moves the tab at index `from` so it ends up at index `to`; the session saver picks the new order up from `tabs.list`. */
+export function moveTab(from: number, to: number): void {
+  const list = [...tabs.list]
+  const [d] = list.splice(from, 1)
+  if (!d || to < 0 || to >= tabs.list.length) return
+  list.splice(to, 0, d)
+  tabs.list = list
+}
+
 /** Inserts text at `pos` (or the selection) in a doc that may or may not be on screen. */
 export function insertText(doc: Doc, text: string, pos?: number): void {
   const { from, to } = doc.cm.selection.main

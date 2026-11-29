@@ -112,6 +112,7 @@
   "toast.lockRemoved": "Kunci dihapus",
   "toast.imageUnavailable": "Impor gambar belum tersedia.",
   "toast.imageFailed": "Tidak bisa mengimpor gambar.",
+  "toast.mediaSkipped": "{n} berkas dilewati (jenis tidak didukung atau lebih dari 50 MB).",
 
   "settings.title": "Pengaturan",
   "settings.back": "Kembali ke catatan",
@@ -494,6 +495,7 @@
   "menu.paste": "Tempel",
   "menu.selectAll": "Pilih semua",
   "menu.find": "Cari",
+  "menu.insertMedia": "Sisipkan gambar, video, atau audio…",
   "menu.replace": "Ganti",
   "menu.zoomIn": "Perbesar",
   "menu.zoomOut": "Perkecil",

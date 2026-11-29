@@ -14,6 +14,7 @@ import { summarizeNote } from './companion.svelte'
 import { createNote } from './actions'
 import { backupNow, exportAll, exportNote, importFiles, openSettings } from './data'
 import { importFromV4 } from './importer.svelte'
+import { insertMedia } from './media'
 import { flushAll, tabs } from './tabs.svelte'
 import { checkForUpdates, openAboutSettings } from './updates.svelte'
 import { MOD, ui } from './ui.svelte'
@@ -64,6 +65,7 @@ export const commands = {
       if (view) openReplace(view)
     }
   },
+  'edit.insert-media': { label: 'menu.insertMedia', run: () => void insertMedia() },
   'view.palette': { label: 'palette.label', accelerator: 'CmdOrCtrl+K', run: openPalette(null) },
   'view.companion': { label: 'ai.toggle', accelerator: 'CmdOrCtrl+J', run: toggleCompanion },
   'ai.rewrite': { label: 'palette.rewrite', run: edit('rewrite') },
@@ -120,7 +122,8 @@ export function appMenu(): MenuItemSpec[] {
       submenu: [
         role('undo', 'menu.undo'), role('redo', 'menu.redo'), sep,
         role('cut', 'menu.cut'), role('copy', 'menu.copy'), role('paste', 'menu.paste'), role('selectAll', 'menu.selectAll'), sep,
-        c('edit.find'), c('edit.replace')
+        c('edit.find'), c('edit.replace'), sep,
+        c('edit.insert-media')
       ]
     },
     {

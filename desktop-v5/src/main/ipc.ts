@@ -11,6 +11,7 @@ import type { Importer } from './import'
 import { IMPORT_EXTENSIONS, importMarkdownFiles } from './import/files'
 import { log } from './log'
 import { popupMenu, setAppMenu } from './menu'
+import { MEDIA_EXTENSIONS } from './media'
 import type { Media } from './media'
 import { fraunces, htmlToPdf } from './pdf'
 import { assertSender } from './security'
@@ -123,6 +124,15 @@ export function registerIpc(store: Store, secrets: Secrets, importer: Importer, 
   })
 
   handle('media:importBytes', (bytes, mime) => media.importBytes(bytes, mime))
+  handle('media:pick', async () => {
+    const paths = await pickPaths(
+      { properties: ['openFile', 'multiSelections'], filters: [{ name: 'Images, video and audio', extensions: MEDIA_EXTENSIONS }] },
+      testEnv('COGNOTEZ_TEST_MEDIA_FILES')
+    )
+    const r = media.importFiles(paths)
+    if (r.skipped.length) log.warn('media pick skipped:', r.skipped.map((s) => `${s.name} (${s.reason})`).join('; '))
+    return r
+  })
 
   handle('locks:unlock', async (id, pw) => {
     const note = await store.locks.unlock(g.id(id), g.password(pw))
