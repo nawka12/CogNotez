@@ -67,7 +67,10 @@ jobs:
       # Everything signing-related is optional: with the secrets unset the build is unsigned, like v4's.
       - name: Build and upload
         shell: bash
-        run: npm run dist -- --publish always
+        # An empty CSC_LINK is read as a certificate path (the project dir) and fails the macOS build: unset empty ones.
+        run: |
+          for v in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do [ -n "${!v}" ] || unset "$v"; done
+          npm run dist -- --publish always
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Baked into the app by electron-vite (src/main/env.d.ts). Empty means "ask the user to import a client file".
