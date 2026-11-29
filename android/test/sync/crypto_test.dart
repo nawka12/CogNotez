@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:cognotez/sync/crypto.dart';
@@ -99,6 +100,22 @@ void main() {
 
     final blob = await encryptBlob(dek, m['aad'] as String, plain, rand: fixed([m['iv'] as String]));
     expect(base64.encode(blob), m['blob']);
+  });
+
+  test('KDF over the native channel: the key comes back writable although the reply is read-only', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    const codec = StandardMethodCodec();
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    // On a phone the engine hands the reply over in a read-only buffer, so the Uint8List decoded from it is read-only.
+    messenger.setMockMessageHandler('cognotez/crypto', (msg) async {
+      final reply = codec.encodeSuccessEnvelope(Uint8List(32)..fillRange(0, 32, 7));
+      // ignore: sdk_version_since
+      return reply.buffer.asUint8List(reply.offsetInBytes, reply.lengthInBytes).asUnmodifiableView().buffer.asByteData();
+    });
+    addTearDown(() => messenger.setMockMessageHandler('cognotez/crypto', null));
+    final key = await pbkdf2Sha256([1], [2], 1, 32);
+    expect(key, List.filled(32, 7)); // the channel answered (no fallback)
+    key.fillRange(0, key.length, 0); // every caller zeroes its key: this threw on the phone and failed every unlock
   });
 }
 

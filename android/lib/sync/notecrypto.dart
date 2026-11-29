@@ -9,6 +9,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 
 import 'crypto.dart' show Rand, decodeB64, pbkdf2Sha256, secureRandom;
 import 'format.dart' show sortedJson;
@@ -88,7 +89,8 @@ Envelope parseEnvelope(Uint8List cipher, String? format) {
       _wrong();
     }
     return env;
-  } catch (_) {
+  } catch (e) {
+    debugPrint('notecrypto: envelope ($format) does not parse: ${e.runtimeType}');
     _wrong();
   }
 }
@@ -127,7 +129,8 @@ Future<String> openWithPassword(
     final field =
         (jsonDecode(text) as Map)[format == 'v5' ? 'body' : 'content'];
     return field is String ? field : _wrong();
-  } catch (_) {
+  } catch (e) {
+    debugPrint('notecrypto: $format envelope does not open (iter ${env.iter}, ${ids.length} AAD ids): ${e.runtimeType}');
     _wrong();
   } finally {
     key.fillRange(0, key.length, 0);

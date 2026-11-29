@@ -7,6 +7,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as c;
 import 'package:cryptography/cryptography.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/services.dart' show MethodChannel;
 
 import 'format.dart';
@@ -153,9 +154,12 @@ Future<Uint8List> _defaultPbkdf2(List<int> password, List<int> salt, int iterati
       'iterations': iterations,
       'length': length,
     });
-    if (out != null && out.length == length) return out;
-  } catch (_) {
+    // A channel reply is read-only on a device; callers zero the key when done, so hand them a copy.
+    if (out != null && out.length == length) return Uint8List.fromList(out);
+    debugPrint('kdf channel returned ${out?.length} bytes; using the Dart fallback');
+  } catch (e) {
     // ponytail: any channel failure (missing plugin, no binding in host tests, native error) takes the slow path.
+    debugPrint('kdf channel failed (${e.runtimeType}); using the Dart fallback');
   }
   final kdf = Pbkdf2(macAlgorithm: Hmac.sha256(), iterations: iterations, bits: length * 8);
   final key = await kdf.deriveKey(secretKey: SecretKey(password), nonce: salt);

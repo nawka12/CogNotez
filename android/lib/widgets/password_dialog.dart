@@ -123,6 +123,7 @@ class _PasswordDialogState extends State<PasswordDialog> {
       widget.onComplete(unlockedNote, password);
       if (mounted) Navigator.pop(context);
     } catch (e) {
+      debugPrint('unlock ${widget.note.id} failed: ${e.runtimeType}: $e');
       setState(() {
         _error = loc?.translate('password_incorrect_or_failed') ??
             'Incorrect password or decryption failed';
