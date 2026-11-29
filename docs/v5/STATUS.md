@@ -100,18 +100,19 @@ On scratch copies of the real data, launched like a user (sandbox on, no `--no-s
 - **Checks:** `cd android && flutter test` passes 152 tests with 7 skipped (the screenshot tests, which run only with `SCREENSHOTS_DIR` set); the interop tests run when `node` and `desktop-v5/node_modules` exist.
 - **Builds:** never run Gradle on the laptop: it ran out of memory and killed the session. Build on aingthepc-linux with `caf` and `./gradlew` under JDK 17; Flutter there picks Android Studio's Java 25. The app on the user's phone is signed with aingthepc-linux's debug key (SHA-1 `94:76:E4:…:29:E5`), so a plain `assembleRelease` there installs over it with `adb install -r`. This laptop's debug key (`49:39:85:…`) differs. Never uninstall to work around a signature mismatch: it erases the app's data.
 - **Google setup:** the Android OAuth client must be in the same Cloud project as the desktop client, because `drive.file` is per project. See `GOOGLE_DRIVE_SYNC.md` → Android.
-- **Not verified on a device:** real Google sign-in and Drive, the native PBKDF2 channel (only the Dart fallback runs in tests), whether a round started when the app goes to background finishes before Android freezes it, and the editor's behaviour on screen.
+- **Verified on the phone (2026-11-29):** Google sign-in and Drive sync with the desktop's remote, unencrypted.
+- **Not verified on a device:** the native PBKDF2 channel (only the Dart fallback runs in tests), whether a round started when the app goes to background finishes before Android freezes it, and the editor's behaviour on screen.
 - **Known gaps:**
   - `patchNote` reads the row outside the write transaction, a few-millisecond window.
   - Media files are never garbage-collected.
   - `AppSettings` still has dead v4 sync fields.
   - Saving an unlocked locked note runs the KDF once or twice (no key cache, unlike desktop).
   - `sync-progress.test.ts` is not ported.
-  - The desktop lacks the join rule (sync-v2.md §7, "Joining with stale copies"). A desktop that joins with old copies of notes it never synced would make them win, as the phone did on 2026-11-29 before `b29df16`.
   - While Android judges unanchored notes (one Drive search and one read per note), the status still reads "Reading the sync location".
 
 ## Next
-- Try Android ↔ desktop sync on a real phone with a Google client in the shared project.
+- **Port the join rule to the desktop** (sync-v2.md §7, "Joining with stale copies"; Android reference `b29df16`: `android/lib/sync/engine.dart` `joinUnanchored`, `local.dart` `apply(replace:)`, tests `android/test/engine/join_test.dart`). Without it, a desktop that joins with old copies of notes it never synced makes them win, as the phone did on 2026-11-29. Add the mirror of interop scenario f (desktop joins stale).
+- Try an encrypted remote on the real phone (the native PBKDF2 channel).
 
 ## Follow-up list (small)
 - **Main-process strings are English:** sync/Google error messages, file-dialog filter names, "Untitled" in exports (the app menu is translated now). The conflicted-copy title suffix is written into synced data, so translating it is a protocol decision.
