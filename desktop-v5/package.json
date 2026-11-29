@@ -1,6 +1,6 @@
 {
   "name": "cognotez-v5",
-  "version": "5.0.0-alpha.2",
+  "version": "5.0.0",
   "private": true,
   "description": "CogNotez v5",
   "author": "Kayfa Haarukku",
@@ -58,12 +58,7 @@
         "AppImage"
       ],
       "category": "Office",
-      "icon": "icon.png",
-      "desktop": {
-        "entry": {
-          "Name": "CogNotez 5"
-        }
-      }
+      "icon": "icon.png"
     },
     "win": {
       "target": [

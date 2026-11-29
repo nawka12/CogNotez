@@ -224,6 +224,7 @@
   "import.skipped": "Sudah diimpor",
   "import.warnings": "{n} peringatan",
   "import.close": "Selesai",
+  "import.syncAgain": "Sinkronisasi Drive dari CogNotez 4 tidak ikut terbawa. Siapkan lagi.",
   "import.filesSkipped": "{n} berkas dilewati",
   "import.driveHint": "Pernah memakai sinkronisasi Google Drive di CogNotez 4? Unduh cognotez_sync_backup.json dari drive.google.com terlebih dahulu, lalu impor.",
   "import.driveButton": "Impor cadangan v4 atau berkas sinkronisasi Drive…",

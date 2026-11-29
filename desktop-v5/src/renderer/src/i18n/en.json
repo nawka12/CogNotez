@@ -227,6 +227,7 @@
   "import.skipped": "Already imported",
   "import.warnings": "{n} warnings",
   "import.close": "Done",
+  "import.syncAgain": "Drive sync from CogNotez 4 doesn't carry over. Set it up again.",
   "import.filesSkipped": "{n} files were skipped",
   "import.filesSkipped_one": "{n} file was skipped",
   "import.driveHint": "Used Google Drive sync in CogNotez 4? Download cognotez_sync_backup.json from drive.google.com first, then import it.",

@@ -5,6 +5,7 @@ import type { ImportDetect, ImportSource, ImportSourceKind, ImportStats } from '
 import type { Media } from '../media'
 import type { Secrets } from '../secrets'
 import type { Store } from '../store/notes'
+import type { GoogleAuth } from '../sync/google-auth'
 import { importV4, inspectBlob } from './v4'
 import type { V4MediaFile, V4Result } from './v4'
 import { decryptSyncEnvelope, isEncryptedEnvelope, NEEDS_PASSPHRASE } from './v4sync'
@@ -23,6 +24,9 @@ export interface ImporterDeps {
   /** v4's userData directory. Only ever read. */
   v4Dir: string
   readLocalStorage(): Promise<LocalStorageRead | null>
+  /** Adopts v4's own Google OAuth client file after a profile import. */
+  google?: Pick<GoogleAuth, 'hasImportedClient' | 'importClientFile'>
+  warn?: (...args: unknown[]) => void
 }
 
 const MAX_JSON_BYTES = 200 * 1024 * 1024
@@ -79,8 +83,23 @@ export function createImporter(d: ImporterDeps) {
     }
   }
 
-  const run = (kind: ImportSourceKind, raw: unknown, extras: Record<string, string>, idb: V4MediaFile[]): V4Result =>
-    importV4(d.store, d.secrets, d.media, { kind, blob: raw, extras, files: [...listV4MediaDir(mediaDir), ...idb] })
+  const run = (kind: ImportSourceKind, raw: unknown, extras: Record<string, string>, idb: V4MediaFile[], syncWasOn = false): V4Result =>
+    importV4(d.store, d.secrets, d.media, { kind, blob: raw, extras, files: [...listV4MediaDir(mediaDir), ...idb], syncWasOn })
+
+  /** An import of v4's own profile also carries the Drive client over (never the tokens) and notes that sync was on. */
+  const runProfile = (kind: ImportSourceKind, raw: unknown, extras: Record<string, string>, idb: V4MediaFile[]): V4Result => {
+    const r = run(kind, raw, extras, idb, existsSync(join(d.v4Dir, 'google-drive-tokens.json')))
+    const creds = join(d.v4Dir, 'google-drive-credentials.json')
+    if (d.google && existsSync(creds) && !d.google.hasImportedClient()) {
+      try {
+        d.google.importClientFile(creds)
+      } catch (e) {
+        d.warn?.('v4 Google client not adopted:', String(e))
+        r.stats.warnings.push('The Google client file from CogNotez 4 was not imported. Import it in Settings > Sync.')
+      }
+    }
+    return r
+  }
 
   return {
     async detect(): Promise<ImportDetect> {
@@ -100,12 +119,12 @@ export function createImporter(d: ImporterDeps) {
       guarded(async () => {
         if (source !== 'json') {
           const ls = await d.readLocalStorage()
-          if (ls && inspectBlob(ls.raw)) return run('localStorage', ls.raw, ls.extras, ls.idb)
+          if (ls && inspectBlob(ls.raw)) return runProfile('localStorage', ls.raw, ls.extras, ls.idb)
           if (source === 'localStorage') throw new Error('no usable CogNotez 4 localStorage data found')
         }
         const js = readJsonFile(jsonPath)
         if (!js || !inspectBlob(js)) throw new Error('no usable CogNotez 4 data found')
-        return run('json', js, {}, [])
+        return runProfile('json', js, {}, [])
       }),
 
     /**

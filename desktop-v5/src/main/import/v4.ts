@@ -49,6 +49,8 @@ export interface V4Input {
   /** Plain localStorage keys (theme, ai_backend, ...). */
   extras?: Record<string, string>
   files: V4MediaFile[]
+  /** The profile held Drive sign-in tokens (the caller checks v4's folder); the blob's own `sync.enabled` counts too. */
+  syncWasOn?: boolean
 }
 
 export interface V4Result {
@@ -401,10 +403,16 @@ export function importV4(
       lockedWithoutCipher: sub.filter((n) => n.tags.includes('imported/was-locked')).length,
       conversations: [...convOf.entries()].filter(([mid]) => insertedMsgs.has(mid)).length,
       skippedExisting: r.skippedExisting,
-      warnings
+      warnings,
+      syncWasOn: input.syncWasOn === true || asObj(blob.sync)?.enabled === true
     }
     const settings: Record<string, unknown> = { 'import.v4_settings': v4Settings }
     if (templates !== undefined && (JSON.stringify(templates)?.length ?? Infinity) <= MAX_TEMPLATES_BYTES) settings['import.v4_templates'] = templates
+    // v4 kept theme and language outside the database; they only fill what the user has not chosen in v5.
+    const theme = v4Settings['theme']
+    if ((theme === 'light' || theme === 'dark') && store.settings.get('ui.theme') === null) settings['ui.theme'] = theme
+    const lang = v4Settings['language']
+    if (isStr(lang) && ['en', 'es', 'id', 'ja', 'jv'].includes(lang) && store.settings.get('ui.language') === null) settings['ui.language'] = lang
     if (hasLocked) {
       const map: Record<string, string> = Object.create(null) as Record<string, string>
       for (const [k, h] of byId) map[k] = h

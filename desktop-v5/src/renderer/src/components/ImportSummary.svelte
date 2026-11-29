@@ -2,6 +2,7 @@
   import { tick } from 'svelte'
   import { t } from '../i18n'
   import { importer, importFromFile } from '../state/importer.svelte'
+  import { openSyncSettings } from '../state/sync.svelte'
   import { ui } from '../state/ui.svelte'
 
   let dlg: HTMLDialogElement
@@ -63,7 +64,13 @@
           <ul>{#each s.warnings as w, i (i)}<li>{w}</li>{/each}</ul>
         </details>
       {/if}
+      {#if s.syncWasOn}
+        <p class="sync">{t('import.syncAgain')}</p>
+      {/if}
       <div class="acts">
+        {#if s.syncWasOn}
+          <button class="btn" onclick={() => ((ui.importSummary = null), openSyncSettings())}>{t('sync.open')}</button>
+        {/if}
         <!-- svelte-ignore a11y_autofocus -->
         <button class="btn primary" autofocus onclick={() => (ui.importSummary = null)}>{t('import.close')}</button>
       </div>
@@ -162,6 +169,11 @@
   .acts {
     display: flex;
     justify-content: flex-end;
+    gap: 8px;
     margin-top: 18px;
+  }
+  .sync {
+    margin: 12px 0 0;
+    color: var(--ink-2);
   }
 </style>

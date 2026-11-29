@@ -187,6 +187,29 @@ export function createGoogleAuth(deps: GoogleAuthDeps) {
       server?.closeAllConnections()
     }
   }
+
+  /** Validates and stores an "installed app" client JSON. Throws a SyncError the user can read. */
+  function importClientFile(path: string): void {
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(deps.readFile(path))
+    } catch {
+      throw new SyncError('That file is not valid JSON.')
+    }
+    const inst = (parsed as { installed?: unknown } | null)?.installed as
+      | { client_id?: unknown; client_secret?: unknown; redirect_uris?: unknown }
+      | undefined
+    if (!inst || typeof inst !== 'object') throw new SyncError('This is not a Desktop-app OAuth client file (it has no "installed" section).')
+    const uris = Array.isArray(inst.redirect_uris) ? inst.redirect_uris : []
+    if (typeof inst.client_id !== 'string' || !inst.client_id) throw new SyncError('The client file has no client_id.')
+    if (!uris.some((u) => typeof u === 'string' && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/?$/.test(u))) {
+      throw new SyncError('The client file must allow the redirect http://localhost (use a Desktop-app client).')
+    }
+    deps.settings.set('sys.google_client_id', inst.client_id)
+    if (typeof inst.client_secret === 'string' && inst.client_secret) deps.secrets.set('google_client_secret', inst.client_secret)
+    else deps.secrets.delete('google_client_secret')
+  }
+
   let refreshing: Promise<string> | null = null
 
   return {
@@ -245,26 +268,14 @@ export function createGoogleAuth(deps: GoogleAuthDeps) {
     async importClient(): Promise<boolean> {
       const path = await deps.pickClientFile()
       if (!path) return false
-      let parsed: unknown
-      try {
-        parsed = JSON.parse(deps.readFile(path))
-      } catch {
-        throw new SyncError('That file is not valid JSON.')
-      }
-      const inst = (parsed as { installed?: unknown } | null)?.installed as
-        | { client_id?: unknown; client_secret?: unknown; redirect_uris?: unknown }
-        | undefined
-      if (!inst || typeof inst !== 'object') throw new SyncError('This is not a Desktop-app OAuth client file (it has no "installed" section).')
-      const uris = Array.isArray(inst.redirect_uris) ? inst.redirect_uris : []
-      if (typeof inst.client_id !== 'string' || !inst.client_id) throw new SyncError('The client file has no client_id.')
-      if (!uris.some((u) => typeof u === 'string' && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/?$/.test(u))) {
-        throw new SyncError('The client file must allow the redirect http://localhost (use a Desktop-app client).')
-      }
-      deps.settings.set('sys.google_client_id', inst.client_id)
-      if (typeof inst.client_secret === 'string' && inst.client_secret) deps.secrets.set('google_client_secret', inst.client_secret)
-      else deps.secrets.delete('google_client_secret')
+      importClientFile(path)
       return true
-    }
+    },
+
+    importClientFile,
+
+    /** True once the user's own client (not the built-in one) is stored. */
+    hasImportedClient: (): boolean => Boolean(deps.settings.get('sys.google_client_id'))
   }
 }
 

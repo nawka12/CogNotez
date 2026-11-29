@@ -73,6 +73,8 @@ export interface ImportStats {
   conversations: number
   skippedExisting: number
   warnings: string[]
+  /** The v4 profile used Drive sync; v4's sync data does not carry over, so it has to be set up again. */
+  syncWasOn?: boolean
 }
 
 export interface ImportDetect {

@@ -224,6 +224,7 @@
   "import.skipped": "インポート済み",
   "import.warnings": "警告{n}件",
   "import.close": "完了",
+  "import.syncAgain": "CogNotez 4のDrive同期は引き継がれません。もう一度設定してください。",
   "import.filesSkipped": "{n}個のファイルをスキップしました",
   "import.driveHint": "CogNotez 4でGoogle Drive同期を使っていましたか？ まずdrive.google.comからcognotez_sync_backup.jsonをダウンロードしてから、インポートしてください。",
   "import.driveButton": "v4のバックアップまたはDrive同期ファイルをインポート…",

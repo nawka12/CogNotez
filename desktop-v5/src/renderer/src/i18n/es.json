@@ -227,6 +227,7 @@
   "import.skipped": "Ya importadas",
   "import.warnings": "{n} avisos",
   "import.close": "Listo",
+  "import.syncAgain": "La sincronización de Drive de CogNotez 4 no se traslada. Configúrala de nuevo.",
   "import.filesSkipped": "Se omitieron {n} archivos",
   "import.filesSkipped_one": "Se omitió {n} archivo",
   "import.driveHint": "¿Usabas la sincronización con Google Drive en CogNotez 4? Descarga primero cognotez_sync_backup.json desde drive.google.com y luego impórtalo.",

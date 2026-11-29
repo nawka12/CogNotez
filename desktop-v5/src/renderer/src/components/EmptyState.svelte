@@ -10,7 +10,7 @@
   const none = $derived(library.loaded && library.all.length === 0)
 
   $effect(() => {
-    if (none) void detect()
+    if (none) void detect(library.trash.length === 0)
   })
 </script>
 

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -8,7 +8,9 @@ import { importV4, inspectBlob, normalizeBlob } from '../src/main/import/v4'
 import type { V4Input, V4MediaFile } from '../src/main/import/v4'
 import { createMedia } from '../src/main/media'
 import type { Media } from '../src/main/media'
+import { createGoogleAuth } from '../src/main/sync/google-auth'
 import { memStore, tickingClock } from './helpers'
+import { cleanupDevices, makeDevice, MemoryRemote, settle, stateOf } from './sync-harness'
 
 // A made-up v4 database, built from the shapes documented in src/main/import/v4.ts (no real user data).
 const PNG_A = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==', 'base64')
@@ -176,6 +178,32 @@ describe('v4 importer', () => {
     expect(store.settings.get('import.v4_media_map')).toMatchObject({ mg5w30vvs3emcw8uz3: sha(PNG_A) })
   })
 
+  it('carries v4 theme and language over only where v5 has no value, and only valid ones', () => {
+    const blob = { ...fixture(), settings: { language: { value: 'id' } } }
+    run(input({ blob, extras: { theme: 'light' } }))
+    expect(store.settings.get('ui.theme')).toBe('light')
+    expect(store.settings.get('ui.language')).toBe('id')
+
+    const own = memStore(tickingClock())
+    own.settings.set('ui.theme', 'system')
+    own.settings.set('ui.language', 'ja')
+    importV4(own, secrets, media, input({ blob, extras: { theme: 'dark' } }), tickingClock())
+    expect([own.settings.get('ui.theme'), own.settings.get('ui.language')]).toEqual(['system', 'ja'])
+
+    const bad = memStore(tickingClock())
+    importV4(bad, secrets, media, input({ blob: { ...fixture(), settings: { language: { value: 'xx' } } }, extras: { theme: 'purple' } }), tickingClock())
+    expect([bad.settings.get('ui.theme'), bad.settings.get('ui.language')]).toEqual([null, null])
+  })
+
+  it('flags that v4 sync was in use (blob or tokens file)', () => {
+    expect(run().stats.syncWasOn).toBe(true) // fixture: sync.enabled
+    const off = memStore(tickingClock())
+    const blob = { ...fixture(), sync: { enabled: false } }
+    expect(importV4(off, secrets, media, input({ blob }), tickingClock()).stats.syncWasOn).toBe(false)
+    const tokens = memStore(tickingClock())
+    expect(importV4(tokens, secrets, media, input({ blob, syncWasOn: true }), tickingClock()).stats.syncWasOn).toBe(true)
+  })
+
   it('records import.v4 and re-running is idempotent', () => {
     const first = run()
     const rec = store.settings.get('import.v4') as { at: number; source: string; stats: { notes: number } }
@@ -261,5 +289,96 @@ describe('createImporter', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+})
+
+describe('importing a v4 profile: Google client and sync flag', () => {
+  const CLIENT = JSON.stringify({ installed: { client_id: 'v4-client.apps.googleusercontent.com', client_secret: 'v4-secret', redirect_uris: ['http://localhost'] } })
+  let dir: string
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'cog-v4dir-'))
+    writeFileSync(join(dir, 'cognotez_data.json'), JSON.stringify({ ...fixture(), sync: {} }))
+  })
+  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+  function rig() {
+    const store = memStore()
+    const settings = new Map<string, unknown>()
+    const secrets = new Map<string, string>()
+    const google = createGoogleAuth({
+      secrets: { get: (n) => secrets.get(n) ?? null, set: (n, v) => void secrets.set(n, v), delete: (n) => void secrets.delete(n), has: (n) => secrets.has(n) },
+      settings: { get: (k) => settings.get(k), set: (k, v) => void settings.set(k, v) },
+      openUrl: async () => undefined,
+      pickClientFile: async () => null,
+      readFile: (p) => readFileSync(p, 'utf8')
+    })
+    const warned: unknown[][] = []
+    const imp = createImporter({
+      store, secrets: { has: () => false, set: () => undefined }, media: createMedia(join(dir, 'v5media'), store.db),
+      v4Dir: dir, readLocalStorage: async () => null, google, warn: (...a) => void warned.push(a)
+    })
+    return { imp, google, settings, secrets, warned }
+  }
+
+  it('adopts the v4 client file, never the tokens, and flags that sync has to be set up again', async () => {
+    writeFileSync(join(dir, 'google-drive-credentials.json'), CLIENT)
+    writeFileSync(join(dir, 'google-drive-tokens.json'), JSON.stringify({ refresh_token: 'r', access_token: 'a' }))
+    const { imp, google, settings, secrets } = rig()
+    const r = await imp.run('auto')
+    expect(r.stats.syncWasOn).toBe(true)
+    expect(google.hasImportedClient()).toBe(true)
+    expect(settings.get('sys.google_client_id')).toBe('v4-client.apps.googleusercontent.com')
+    expect(secrets.get('google_client_secret')).toBe('v4-secret')
+    expect(google.status()).toEqual({ connected: false, email: null, clientConfigured: true })
+    expect([...secrets.keys()]).toEqual(['google_client_secret']) // no tokens
+  })
+
+  it('keeps a client the user already imported and survives an invalid v4 client file', async () => {
+    writeFileSync(join(dir, 'google-drive-credentials.json'), CLIENT)
+    const a = rig()
+    a.settings.set('sys.google_client_id', 'mine')
+    await a.imp.run('auto')
+    expect(a.settings.get('sys.google_client_id')).toBe('mine')
+
+    writeFileSync(join(dir, 'google-drive-credentials.json'), '{"web":{}}')
+    const b = rig()
+    const r = await b.imp.run('auto')
+    expect(r.stats.notes).toBe(6)
+    expect(r.stats.syncWasOn).toBe(false)
+    expect(r.stats.warnings.some((w) => /Google client/.test(w))).toBe(true)
+    expect(b.google.hasImportedClient()).toBe(false)
+    expect(b.warned).toHaveLength(1)
+  })
+})
+
+describe('two devices that each import the same v4 profile', () => {
+  afterEach(cleanupDevices)
+
+  it('sync to exactly the imported notes: no copies, no duplicates, locked notes intact', async () => {
+    const remote = new MemoryRemote()
+    const a = await makeDevice('alpha', remote)
+    const b = await makeDevice('bravo', remote)
+    const secrets = { has: () => false, set: () => undefined }
+    const files = (): V4MediaFile[] => [file('mg5w30vvs3emcw8uz3', 'mg5w30vvs3emcw8uz3.png', PNG_A)]
+    const ra = importV4(a.store, secrets, a.media, { kind: 'json', blob: fixture(), files: files() })
+    const rb = importV4(b.store, secrets, b.media, { kind: 'json', blob: fixture(), files: files() })
+    expect(rb.ids.sort()).toEqual(ra.ids.sort())
+    expect(stateOf(a).map((n) => n.rev)).not.toEqual(stateOf(b).map((n) => n.rev)) // each device minted its own revs
+    const locked = stateOf(a).filter((n) => n.locked === 1)
+    expect(locked).toHaveLength(1)
+
+    await a.sync()
+    await b.sync()
+    await settle([a, b], remote)
+
+    for (const d of [a, b]) {
+      const st = stateOf(d)
+      expect(st.map((n) => n.id).sort()).toEqual(ra.ids.sort())
+      expect(st.filter((n) => n.conflict_of !== null)).toEqual([])
+      expect(st.filter((n) => n.locked === 1).map((n) => [n.id, n.cipher])).toEqual(locked.map((n) => [n.id, n.cipher]))
+      expect(st.find((n) => n.id === '1758187139402')!.body).toContain(sha(PNG_A))
+    }
+    const noRev = (d: typeof a) => stateOf(d).map((n) => ({ ...n, rev: '' }))
+    expect(noRev(a)).toEqual(noRev(b))
   })
 })

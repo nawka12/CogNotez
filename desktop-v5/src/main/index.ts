@@ -281,17 +281,6 @@ void app.whenReady().then(async () => {
   installSecurity(devUrl)
   const media = createMedia(join(app.getPath('userData'), 'media'), db)
   serveMedia(media)
-  const importer = createImporter({
-    store, secrets, media, v4Dir: v4Dir(), readLocalStorage: () => readV4LocalStorage(v4Dir())
-  })
-  const backups = createBackups(app.getPath('userData'), db)
-  // COGNOTEZ_CLAUDE_BIN points the Claude provider at a stand-in script; a packaged app only ever searches for the real CLI.
-  const claudeBin = devEnv('COGNOTEZ_CLAUDE_BIN')
-  const ai = createAi({
-    store, secrets, warn: log.warn,
-    claude: { dir: join(app.getPath('userData'), 'claude-cwd'), ...(claudeBin ? { bin: claudeBin } : {}) }
-  })
-  registerIpc(store, secrets, importer, media, backups, ai)
   const google = createGoogleAuth({
     secrets,
     settings: store.settings,
@@ -305,6 +294,17 @@ void app.whenReady().then(async () => {
     },
     oauthBase: devEnv('COGNOTEZ_OAUTH_BASE')
   })
+  const importer = createImporter({
+    store, secrets, media, v4Dir: v4Dir(), readLocalStorage: () => readV4LocalStorage(v4Dir()), google, warn: log.warn
+  })
+  const backups = createBackups(app.getPath('userData'), db)
+  // COGNOTEZ_CLAUDE_BIN points the Claude provider at a stand-in script; a packaged app only ever searches for the real CLI.
+  const claudeBin = devEnv('COGNOTEZ_CLAUDE_BIN')
+  const ai = createAi({
+    store, secrets, warn: log.warn,
+    claude: { dir: join(app.getPath('userData'), 'claude-cwd'), ...(claudeBin ? { bin: claudeBin } : {}) }
+  })
+  registerIpc(store, secrets, importer, media, backups, ai)
   registerGoogleIpc(google)
   const toWindows = (channel: string, payload: unknown): void => {
     for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send(channel, payload)
