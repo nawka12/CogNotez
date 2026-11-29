@@ -280,7 +280,6 @@
     <p class="help">{t('google.importHelp')}</p>
   {/if}
 
-  <p class="foot">{t('sync.android')}</p>
 </section>
 
 <style>
@@ -418,10 +417,5 @@
     height: 14px;
     margin-right: 6px;
     vertical-align: -2px;
-  }
-  .foot {
-    margin: 1.4rem 0 0;
-    color: var(--ink-3);
-    font-size: 13px;
   }
 </style>

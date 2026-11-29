@@ -433,7 +433,6 @@
   "sync.disableTitle": "Matikan sinkronisasi di perangkat ini?",
   "sync.disableOk": "Matikan sinkronisasi",
   "sync.disabled": "Sinkronisasi dimatikan di perangkat ini",
-  "sync.android": "Aplikasi Android tetap memakai format sinkronisasi lama sampai diperbarui.",
   "sync.conflicts": "{n} salinan konflik perlu diperiksa.",
   "google.title": "Akun Google",
   "google.connect": "Hubungkan akun Google",

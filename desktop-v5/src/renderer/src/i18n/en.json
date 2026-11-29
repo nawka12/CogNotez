@@ -441,7 +441,6 @@
   "sync.disableTitle": "Turn off sync on this device?",
   "sync.disableOk": "Turn off sync",
   "sync.disabled": "Sync turned off on this device",
-  "sync.android": "The Android app keeps using the old sync format until it's updated.",
   "sync.conflicts": "{n} conflicted copies need a look.",
   "sync.conflicts_one": "{n} conflicted copy needs a look.",
   "google.title": "Google account",

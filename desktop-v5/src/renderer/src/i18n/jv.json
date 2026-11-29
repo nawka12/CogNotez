@@ -433,7 +433,6 @@
   "sync.disableTitle": "Pateni sinkronisasi ing piranti iki?",
   "sync.disableOk": "Pateni sinkronisasi",
   "sync.disabled": "Sinkronisasi dipateni ing piranti iki",
-  "sync.android": "Aplikasi Android tetep nganggo format sinkronisasi lawas nganti dianyari.",
   "sync.conflicts": "{n} salinan konflik perlu dipriksa.",
   "google.title": "Akun Google",
   "google.connect": "Sambungake akun Google",

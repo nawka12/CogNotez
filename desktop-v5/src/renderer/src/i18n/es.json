@@ -441,7 +441,6 @@
   "sync.disableTitle": "¿Desactivar la sincronización en este dispositivo?",
   "sync.disableOk": "Desactivar sincronización",
   "sync.disabled": "Sincronización desactivada en este dispositivo",
-  "sync.android": "La app de Android seguirá usando el formato de sincronización anterior hasta que se actualice.",
   "sync.conflicts": "{n} copias en conflicto necesitan revisión.",
   "sync.conflicts_one": "{n} copia en conflicto necesita revisión.",
   "google.title": "Cuenta de Google",

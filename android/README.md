@@ -117,13 +117,11 @@ Android version of CogNotez - An AI-powered note-taking application built with F
 - [x] Note encryption/decryption flow in editor
 - [x] JSON backup export (desktop-compatible with note previews)
 - [x] JSON backup import / restore (desktop & Android backups)
-- [x] **Google Drive Sync** - Full sync with Google Drive
-- [x] **Google Drive Authentication** - OAuth2 sign-in flow
-- [x] **Auto-Sync** - Automatic synchronization with configurable intervals
-- [x] **Conflict Resolution** - Automatic merge strategy for concurrent edits
-- [x] **End-to-End Encryption (E2EE)** - AES-256-GCM encryption for cloud sync
-- [x] **Desktop-Compatible E2EE** - Same encryption format as desktop app
-- [x] **Secure Passphrase Storage** - Passphrase stored securely using Android Keystore
+- [x] **Sync v2 over Google Drive** - same protocol as desktop v5 ([spec](../docs/v5/sync-v2.md)), conformant with its fixtures
+- [x] **Automatic sync** - after launch, after edits, every 5 minutes, on resume and when leaving the app
+- [x] **Conflicted copies** - concurrent edits never overwrite each other; Open original / Keep both / Move to Trash
+- [x] **End-to-end encryption** - optional, chosen when the sync location is created; the data key is kept in Android Keystore, never the passphrase
+- [x] **Trash** - restore or delete forever; deletes sync as tombstones
 
 #### Unimplemented ❌
 - [ ] Google Drive file sharing (share individual notes)
@@ -215,69 +213,7 @@ flutter build appbundle
 
 ## Google Drive Sync Setup
 
-To enable Google Drive synchronization, you need to configure Google Cloud credentials:
-
-### 1. Create Google Cloud Project
-
-1. Go to [Google Cloud Console](https://console.cloud.google.com/)
-2. Create a new project or select an existing one
-3. Enable the **Google Drive API** in APIs & Services
-
-### 2. Configure OAuth Consent Screen
-
-1. Go to **APIs & Services** → **OAuth consent screen**
-2. Select **External** user type
-3. Fill in the required information (app name, support email)
-4. Add scopes:
-   - `https://www.googleapis.com/auth/drive.file`
-   - `https://www.googleapis.com/auth/drive.metadata.readonly`
-5. Add your test users (during development)
-
-### 3. Create OAuth 2.0 Credentials
-
-1. Go to **APIs & Services** → **Credentials**
-2. Click **Create Credentials** → **OAuth 2.0 Client IDs**
-3. Select **Android** as application type
-4. Add your package name: `com.kayfahaarukku.cognotez`
-5. Add your SHA-1 certificate fingerprint:
-   ```bash
-   # For debug builds
-   keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android
-   
-   # For release builds, use your release keystore
-   ```
-
-### 4. Using Google Drive Sync
-
-1. Open CogNotez app
-2. Go to **Settings** → **Sync & Backup**
-3. Tap **Connect** next to Google Drive
-4. Sign in with your Google account
-5. Grant the requested permissions
-6. Your notes will now sync with Google Drive
-
-### Sync Features
-
-- **Manual Sync**: Tap "Sync Now" to manually trigger synchronization
-- **Auto Sync**: Enable automatic synchronization with configurable intervals (5-60 minutes)
-- **Conflict Resolution**: Automatic merge strategy - newer versions of notes are preferred
-- **Desktop Compatibility**: Synced data is compatible with CogNotez desktop version
-- **End-to-End Encryption**: Optional E2EE protection for cloud backups
-
-### End-to-End Encryption (E2EE)
-
-CogNotez supports optional end-to-end encryption for Google Drive sync:
-
-1. Go to **Settings** → **Sync & Backup** → **End-to-End Encryption**
-2. Enable the **E2EE** toggle
-3. Enter a strong passphrase (minimum 8 characters)
-4. Your data will now be encrypted before uploading to Google Drive
-
-**Important Notes:**
-- Use the same passphrase on all devices (Android and Desktop)
-- The passphrase is stored securely using Android Keystore
-- If you forget your passphrase, your cloud data cannot be recovered
-- Encryption format: AES-256-GCM with PBKDF2-SHA256 (210000 iterations)
+See [GOOGLE_DRIVE_SYNC.md](../GOOGLE_DRIVE_SYNC.md#android). The Android client must live in the same Google Cloud project as the desktop client.
 
 ## Project Structure
 

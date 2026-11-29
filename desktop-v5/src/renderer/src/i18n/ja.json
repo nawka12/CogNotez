@@ -433,7 +433,6 @@
   "sync.disableTitle": "このデバイスの同期をオフにしますか？",
   "sync.disableOk": "同期をオフにする",
   "sync.disabled": "このデバイスの同期をオフにしました",
-  "sync.android": "Androidアプリは、更新されるまで古い同期形式を使い続けます。",
   "sync.conflicts": "競合したコピーが{n}件あり、確認が必要です。",
   "google.title": "Googleアカウント",
   "google.connect": "Googleアカウントを接続",
