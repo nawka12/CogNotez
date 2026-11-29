@@ -312,6 +312,44 @@ class DatabaseHelper {
   Future<int> updateNote(Note note, {String? password}) =>
       _saveNote(note, password, insert: false);
 
+  /// Saves an editor's changes on top of the row as it is now, so a change made meanwhile (a synced pin, tag or title)
+  /// survives. [base] is the note as the editor loaded (or last saved) it, [edited] as it is now: only fields that differ
+  /// between them are written, and where both sides changed a field the edit wins. Tags merge (the editor's added and
+  /// removed tags apply to the current set). Locking travels with the body. A note that is gone is created from [edited].
+  /// ponytail: the current row is read just before the save, not in the same transaction; a sync apply landing in
+  /// between would still be overwritten (a few ms), wrap both in one transaction if that ever shows up.
+  Future<void> patchNote(Note base, Note edited, {String? password}) async {
+    final cur = await getNoteById(base.id);
+    if (cur == null) {
+      await _saveNote(edited, password, insert: true);
+      return;
+    }
+    final lockChanged = edited.isPasswordProtected != base.isPasswordProtected ||
+        edited.encryptedContent != base.encryptedContent;
+    final added = edited.tags.toSet()..removeAll(base.tags);
+    final removed = base.tags.toSet()..removeAll(edited.tags);
+    var out = cur.copyWith(
+      title: edited.title != base.title ? edited.title : null,
+      content: lockChanged || edited.content != base.content
+          ? edited.content
+          : null,
+      tags: added.isEmpty && removed.isEmpty
+          ? null
+          : ({...cur.tags, ...added}..removeAll(removed)).toList(),
+      updatedAt: edited.updatedAt,
+    );
+    if (lockChanged) {
+      out = out.copyWith(
+        isPasswordProtected: edited.isPasswordProtected,
+        encryptedContent: edited.encryptedContent,
+        encryptionSalt: edited.encryptionSalt,
+        encryptionIv: edited.encryptionIv,
+        clearEncryption: edited.encryptedContent == null,
+      );
+    }
+    await _saveNote(out, password, insert: false);
+  }
+
   Future<int> _saveNote(Note note, String? password,
       {required bool insert}) async {
     final db = await database;

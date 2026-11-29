@@ -269,4 +269,10 @@ class GuardedLocal implements Local {
   Future<bool> apply(RevObject o, String? expectRev, void Function(String) warn) => _lock.run(() => _l.apply(o, expectRev, warn));
   @override
   Future<void> resetForNewRemote() => _lock.run(() => _l.resetForNewRemote());
+  @override
+  Future<void> forgetListing() => _lock.run(() => _l.forgetListing());
+  @override
+  Future<bool> hasPending() => _l.hasPending();
+  @override
+  Future<int> conflicts() => _l.conflicts();
 }

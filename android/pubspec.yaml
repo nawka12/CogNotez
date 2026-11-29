@@ -37,10 +37,8 @@ dependencies:
   file_picker: ^8.1.2
   share_plus: ^7.2.1
   
-  # Google Drive Sync
+  # Google Drive Sync (sign-in; the Drive calls are plain HTTP in lib/sync/drive.dart)
   google_sign_in: ^6.1.6
-  googleapis: ^11.3.0
-  googleapis_auth: ^1.4.1
   
   # PDF Export
   pdf: ^3.10.7

@@ -4,8 +4,10 @@ import '../services/settings_service.dart';
 import '../services/theme_service.dart';
 import '../services/database_service.dart';
 import '../services/backup_service.dart';
-import '../services/google_drive_service.dart';
-import '../services/encryption_service.dart';
+import '../services/sync_service.dart';
+import '../sync/crypto.dart' show SyncCryptoException, wrongPassphrase;
+import '../sync/engine.dart' show SyncPhase, humanError;
+import '../widgets/sync_passphrase_dialog.dart';
 import '../services/notes_service.dart';
 import '../services/ai_service.dart';
 import '../models/settings.dart';
@@ -14,7 +16,10 @@ import '../widgets/styled_dialog.dart';
 import 'about_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key});
+  /// Puts the Sync section first (the sync status icon opens it this way).
+  final bool showSync;
+
+  const SettingsScreen({super.key, this.showSync = false});
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -31,6 +36,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _settingsService = Provider.of<SettingsService>(context, listen: false);
     _currentSettings = _settingsService.settings;
     _isLoading = false;
+    Provider.of<SyncService>(context, listen: false).refresh();
   }
 
   Future<void> _saveSettings() async {
@@ -76,6 +82,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       body: ListView(
         padding: const EdgeInsets.only(bottom: 32),
         children: [
+          if (widget.showSync) _buildSyncSection(loc),
           // Appearance Section
           _buildSection(
             title: loc?.translate('appearance_section') ?? 'Appearance',
@@ -195,226 +202,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ],
           ),
 
-          // Sync Settings Section
-          Consumer<GoogleDriveService>(
-            builder: (context, driveService, child) {
-              final status = driveService.status;
-
-              if (status.isConnected) {
-                return Column(
-                  children: [
-                    _buildSection(
-                      title: loc?.translate('sync_section') ?? 'Sync & Backup',
-                      children: [
-                        ListTile(
-                          leading: status.userPhotoUrl != null
-                              ? CircleAvatar(
-                                  backgroundImage:
-                                      NetworkImage(status.userPhotoUrl!),
-                                  radius: 16,
-                                )
-                              : const CircleAvatar(
-                                  radius: 16,
-                                  child: Icon(Icons.person, size: 20)),
-                          title: Text(status.userName ?? 'Connected'),
-                          subtitle: Text(status.userEmail ?? ''),
-                          trailing: TextButton(
-                            onPressed: () =>
-                                _showDisconnectDialog(driveService),
-                            child: Text(
-                                loc?.translate('disconnect') ?? 'Disconnect'),
-                          ),
-                        ),
-                        if (status.isSyncing)
-                          ListTile(
-                            leading: const SizedBox(
-                              width: 24,
-                              height: 24,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            ),
-                            title:
-                                Text(loc?.translate('syncing') ?? 'Syncing...'),
-                          )
-                        else ...[
-                          ListTile(
-                            leading: Icon(
-                              status.hasRemoteBackup
-                                  ? Icons.cloud_done_outlined
-                                  : Icons.cloud_off_outlined,
-                              color: status.hasRemoteBackup
-                                  ? Colors.green
-                                  : Colors.grey,
-                            ),
-                            title: Text(
-                              status.hasRemoteBackup
-                                  ? (loc?.translate(
-                                              'remote_backup_available') ??
-                                          'Remote backup available') +
-                                      (status.isEncrypted
-                                          ? ' (${loc?.translate('encrypted_label') ?? 'encrypted'})'
-                                          : '')
-                                  : (loc?.translate('no_remote_backup') ??
-                                      'No remote backup'),
-                            ),
-                            subtitle: status.lastSync != null
-                                ? Text(
-                                    '${loc?.translate('last_sync_prefix') ?? 'Last sync:'} ${_formatLastSync(status.lastSync!)}')
-                                : null,
-                          ),
-                          ListTile(
-                            leading: const Icon(Icons.sync),
-                            title: Text(
-                                loc?.translate('sync_now_title') ?? 'Sync Now'),
-                            subtitle: Text(
-                                loc?.translate('sync_now_subtitle') ??
-                                    'Manually sync with Google Drive'),
-                            trailing: const Icon(Icons.chevron_right, size: 20),
-                            onTap: () => _syncNow(driveService),
-                          ),
-                        ],
-                      ],
-                    ),
-                    _buildSection(
-                      title: loc?.translate('e2ee_section') ??
-                          'End-to-End Encryption',
-                      children: [
-                        SwitchListTile(
-                          secondary: Icon(
-                            driveService.encryptionEnabled
-                                ? Icons.lock_outlined
-                                : Icons.lock_open_outlined,
-                            color: driveService.encryptionEnabled
-                                ? Colors.green
-                                : null,
-                          ),
-                          title: Text(loc?.translate('enable_e2ee_title') ??
-                              'Enable E2EE'),
-                          subtitle: Text(
-                            driveService.encryptionEnabled
-                                ? (driveService.hasPassphrase
-                                    ? (loc?.translate('passphrase_set') ??
-                                        'Passphrase set')
-                                    : (loc?.translate(
-                                            'enter_passphrase_to_sync') ??
-                                        'Enter passphrase to sync'))
-                                : (loc?.translate('encrypt_sync_data') ??
-                                    'Encrypt sync data with a passphrase'),
-                          ),
-                          value: driveService.encryptionEnabled,
-                          onChanged: (value) {
-                            if (value) {
-                              _showPassphraseDialog(driveService,
-                                  isEnabling: true);
-                            } else {
-                              _showDisableEncryptionDialog(driveService);
-                            }
-                          },
-                        ),
-                        if (driveService.encryptionEnabled)
-                          ListTile(
-                            leading: const Icon(Icons.key_outlined),
-                            title: Text(loc?.translate('change_passphrase') ??
-                                'Change Passphrase'),
-                            subtitle: Text(driveService.hasPassphrase
-                                ? (loc?.translate('update_e2ee_passphrase') ??
-                                    'Update your E2EE passphrase')
-                                : (loc?.translate('set_e2ee_passphrase') ??
-                                    'Set your E2EE passphrase')),
-                            trailing: const Icon(Icons.chevron_right, size: 20),
-                            onTap: () => _showPassphraseDialog(driveService),
-                          ),
-                      ],
-                      footer: Text(
-                        loc?.translate('e2ee_info') ??
-                            'End-to-end encryption protects your notes with a passphrase. '
-                                'Only you can decrypt your data. '
-                                'Use the same passphrase on all devices.',
-                      ),
-                    ),
-                    _buildSection(
-                      title: loc?.translate('auto_sync_title') ?? 'Auto Sync',
-                      children: [
-                        SwitchListTile(
-                          secondary: const Icon(Icons.autorenew),
-                          title: Text(
-                              loc?.translate('auto_sync_title') ?? 'Auto Sync'),
-                          subtitle: Text(loc?.translate('auto_sync_subtitle') ??
-                              'Automatically sync notes'),
-                          value: _currentSettings.autoSync,
-                          onChanged: (value) {
-                            _updateSettings((s) => s.copyWith(autoSync: value));
-                          },
-                        ),
-                        if (_currentSettings.autoSync)
-                          ListTile(
-                            leading: const Icon(Icons.timer_outlined),
-                            title: Text(loc?.translate('sync_interval_title') ??
-                                'Sync Interval'),
-                            subtitle: Text(
-                              (loc?.translate('sync_interval_minutes') ??
-                                      '{minutes} minutes')
-                                  .replaceFirst('{minutes}',
-                                      '${_currentSettings.syncInterval ~/ 60000}'),
-                            ),
-                            trailing: const Icon(Icons.chevron_right, size: 20),
-                            onTap: () => _showSyncIntervalDialog(),
-                          ),
-                      ],
-                    ),
-                  ],
-                );
-              } else if (status.isInitializing) {
-                // Show loading state while checking for saved session
-                return _buildSection(
-                  title: loc?.translate('sync_section') ?? 'Sync & Backup',
-                  children: [
-                    ListTile(
-                      leading: const SizedBox(
-                        width: 24,
-                        height: 24,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
-                      title: Text(
-                          loc?.translate('google_drive') ?? 'Google Drive'),
-                      subtitle: Text(loc?.translate('checking_connection') ??
-                          'Checking connection...'),
-                    ),
-                  ],
-                );
-              } else {
-                return _buildSection(
-                  title: loc?.translate('sync_section') ?? 'Sync & Backup',
-                  children: [
-                    ListTile(
-                      leading: const Icon(Icons.cloud_off_outlined),
-                      title: Text(
-                          loc?.translate('google_drive') ?? 'Google Drive'),
-                      subtitle: Text(
-                          loc?.translate('not_connected') ?? 'Not connected'),
-                      trailing: FilledButton.icon(
-                        onPressed: () => _connectGoogleDrive(driveService),
-                        icon: const Icon(Icons.login),
-                        label:
-                            Text(loc?.translate('connect_button') ?? 'Connect'),
-                      ),
-                    ),
-                    if (status.error != null)
-                      ListTile(
-                        leading:
-                            const Icon(Icons.error_outline, color: Colors.red),
-                        title: Text(
-                          status.error!,
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.error,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ),
-                  ],
-                );
-              }
-            },
-          ),
+          // Sync
+          if (!widget.showSync) _buildSyncSection(loc),
 
           // Local Backup Section
           _buildSection(
@@ -471,6 +260,245 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  // ---- Sync -------------------------------------------------------------------------------------
+
+  bool _syncBusy = false;
+
+  String _syncErrorText(AppLocalizations? loc, Object e) =>
+      e is SyncCryptoException && e.message == wrongPassphrase
+          ? (loc?.translate('sync_wrong_passphrase') ?? 'Wrong passphrase.')
+          : humanError(e);
+
+  void _snack(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<String?> _attempt(Future<void> Function() action) async {
+    try {
+      await action();
+      return null;
+    } catch (e) {
+      return _syncErrorText(AppLocalizations.of(context), e);
+    }
+  }
+
+  /// Runs a setup step with the tile's spinner on; shows its error in a snack bar.
+  Future<void> _syncStep(Future<void> Function() step) async {
+    setState(() => _syncBusy = true);
+    final error = await _attempt(step);
+    if (!mounted) return;
+    setState(() => _syncBusy = false);
+    if (error != null) _snack(error);
+  }
+
+  Future<void> _turnOnSync(SyncService sync) => _syncStep(() async {
+        final kind = await sync.inspect();
+        if (kind == RemoteKind.plain) return sync.enable();
+        if (!mounted) return;
+        await showDialog(
+          context: context,
+          builder: (_) => SyncPassphraseDialog(
+            create: kind == RemoteKind.missing,
+            onSubmit: (pass) => _attempt(() => sync.enable(passphrase: pass)),
+          ),
+        );
+      });
+
+  Future<void> _unlockSync(SyncService sync) => showDialog(
+        context: context,
+        builder: (_) => SyncPassphraseDialog(
+          create: false,
+          onSubmit: (pass) => _attempt(() => sync.unlock(pass!)),
+        ),
+      );
+
+  Future<void> _turnOffSync(SyncService sync) async {
+    final loc = AppLocalizations.of(context);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => StyledDialog(
+        title: loc?.translate('sync_disable_title') ?? 'Turn off sync on this device?',
+        message: loc?.translate('sync_disable_note') ?? 'Your notes stay on this device. Nothing is deleted from the sync location.',
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(loc?.translate('cancel') ?? 'Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(loc?.translate('sync_disable_ok') ?? 'Turn off sync',
+                style: const TextStyle(color: Colors.red)),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await _syncStep(sync.disable);
+    _snack(loc?.translate('sync_disabled') ?? 'Sync turned off on this device');
+  }
+
+  Future<void> _editDeviceName(SyncService sync) async {
+    final loc = AppLocalizations.of(context);
+    final controller = TextEditingController(text: sync.deviceName);
+    final name = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(loc?.translate('sync_device') ?? 'This device'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLength: 64,
+          onSubmitted: (v) => Navigator.pop(context, v),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(loc?.translate('cancel') ?? 'Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, controller.text),
+            child: Text(loc?.translate('save') ?? 'Save'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (name != null) await sync.setDeviceName(name);
+  }
+
+  String _progressText(AppLocalizations? loc, SyncService sync) {
+    final p = sync.progress;
+    String f(String key, Map<String, Object> args) => loc?.format(key, args) ?? key;
+    if (p != null) {
+      final one = p.phase == SyncPhase.list ? p.done == 1 : p.total == 1;
+      if (p.phase == SyncPhase.upload && p.total > 0) return f('sync_phase_upload', {'done': p.done, 'total': p.total});
+      if (p.phase == SyncPhase.apply && p.total > 0) return f('sync_phase_apply', {'done': p.done, 'total': p.total});
+      if (p.phase == SyncPhase.merge && p.total > 0) return f(one ? 'sync_phase_merge_one' : 'sync_phase_merge', {'n': p.total});
+      if (p.phase == SyncPhase.list) {
+        return p.done > 0 ? f(one ? 'sync_phase_list_one' : 'sync_phase_list', {'n': p.done}) : f('sync_phase_list_start', {});
+      }
+    }
+    return loc?.translate('sync_syncing') ?? 'Syncing…';
+  }
+
+  String _statusText(AppLocalizations? loc, SyncService sync) {
+    switch (sync.state) {
+      case SyncState.off:
+        return loc?.translate('sync_off') ?? 'Sync off';
+      case SyncState.idle:
+        return loc?.translate('sync_on') ?? 'Sync on';
+      case SyncState.syncing:
+        return _progressText(loc, sync);
+      case SyncState.needsPassphrase:
+        return loc?.translate('sync_passphrase') ?? 'Sync paused: enter passphrase';
+      case SyncState.error:
+        return loc?.translate('sync_error') ?? 'Sync error';
+    }
+  }
+
+  String _formatWhen(DateTime d) {
+    final m = MaterialLocalizations.of(context);
+    return '${m.formatMediumDate(d)} ${m.formatTimeOfDay(TimeOfDay.fromDateTime(d))}';
+  }
+
+  Widget _buildSyncSection(AppLocalizations? loc) {
+    return Consumer<SyncService>(
+      builder: (context, sync, _) {
+        final account = sync.account;
+        const spinner = SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2));
+        final error = Theme.of(context).colorScheme.error;
+        final state = sync.state;
+        return _buildSection(
+          title: loc?.translate('sync_title') ?? 'Sync',
+          children: [
+            ListTile(
+              leading: const Icon(Icons.account_circle_outlined),
+              title: Text(account ?? (loc?.translate('sync_google_account') ?? 'Google account')),
+              trailing: sync.enabled
+                  ? null
+                  : account == null
+                      ? FilledButton(
+                          onPressed: () => _syncStep(sync.connect),
+                          child: Text(loc?.translate('sync_connect_google') ?? 'Connect Google account'),
+                        )
+                      : TextButton(
+                          onPressed: () => _syncStep(sync.disconnect),
+                          child: Text(loc?.translate('disconnect') ?? 'Disconnect'),
+                        ),
+            ),
+            if (!sync.enabled && account != null)
+              ListTile(
+                leading: _syncBusy ? spinner : const Icon(Icons.cloud_sync_outlined),
+                title: Text(loc?.translate('sync_setup') ?? 'Turn on sync'),
+                onTap: _syncBusy ? null : () => _turnOnSync(sync),
+              ),
+            if (sync.enabled) ...[
+              ListTile(
+                leading: state == SyncState.syncing
+                    ? spinner
+                    : Icon(
+                        state == SyncState.idle ? Icons.cloud_done_outlined : Icons.cloud_off_outlined,
+                        color: state == SyncState.idle ? Colors.green : error,
+                      ),
+                title: Text(_statusText(loc, sync)),
+                subtitle: sync.lastError != null ? Text(sync.lastError!, style: TextStyle(color: error)) : null,
+              ),
+              if (state == SyncState.needsPassphrase)
+                ListTile(
+                  leading: const Icon(Icons.lock_open_outlined),
+                  title: Text(loc?.translate('sync_unlock') ?? 'Unlock'),
+                  onTap: () => _unlockSync(sync),
+                ),
+              ListTile(
+                leading: const Icon(Icons.schedule),
+                title: Text(loc?.translate('sync_last_synced') ?? 'Last synced'),
+                subtitle: Text(sync.lastSyncAt != null ? _formatWhen(sync.lastSyncAt!) : (loc?.translate('sync_never') ?? 'Not yet')),
+              ),
+              ListTile(
+                leading: const Icon(Icons.folder_outlined),
+                title: Text(loc?.translate('sync_location') ?? 'Location'),
+                subtitle: Text(loc?.translate('google_drive') ?? 'Google Drive'),
+              ),
+              ListTile(
+                leading: Icon(sync.encrypted ? Icons.lock_outlined : Icons.lock_open_outlined),
+                title: Text(loc?.translate('sync_encryption') ?? 'Encryption'),
+                subtitle: Text(sync.encrypted
+                    ? (loc?.translate('sync_encrypted') ?? 'End-to-end encrypted')
+                    : (loc?.translate('sync_not_encrypted') ?? 'Not encrypted')),
+              ),
+              ListTile(
+                leading: const Icon(Icons.phone_android),
+                title: Text(loc?.translate('sync_device') ?? 'This device'),
+                subtitle: Text(sync.deviceName),
+                trailing: const Icon(Icons.edit_outlined, size: 20),
+                onTap: () => _editDeviceName(sync),
+              ),
+              if (sync.conflicts > 0)
+                ListTile(
+                  leading: const Icon(Icons.warning_amber_outlined, color: Colors.orange),
+                  title: Text(loc?.format(sync.conflicts == 1 ? 'sync_conflicts_one' : 'sync_conflicts', {'n': sync.conflicts}) ??
+                      '${sync.conflicts} conflicted copies need a look.'),
+                ),
+              ListTile(
+                leading: const Icon(Icons.sync),
+                title: Text(loc?.translate('sync_now_title') ?? 'Sync Now'),
+                enabled: state != SyncState.syncing && state != SyncState.needsPassphrase,
+                onTap: () => sync.syncNow(),
+              ),
+              ListTile(
+                leading: Icon(Icons.cloud_off_outlined, color: error),
+                title: Text(loc?.translate('sync_disable') ?? 'Turn off sync on this device',
+                    style: TextStyle(color: error)),
+                onTap: _syncBusy ? null : () => _turnOffSync(sync),
+              ),
+            ],
+          ],
+        );
+      },
     );
   }
 
@@ -900,357 +928,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
         );
       },
     );
-  }
-
-  void _showSyncIntervalDialog() {
-    final controller = TextEditingController(
-      text: '${_currentSettings.syncInterval ~/ 60000}',
-    );
-    showDialog(
-      context: context,
-      builder: (context) {
-        final loc = AppLocalizations.of(context);
-        return StyledDialog(
-          title: loc?.translate('sync_interval_title') ?? 'Sync Interval',
-          content: TextField(
-            controller: controller,
-            keyboardType: TextInputType.number,
-            decoration: InputDecoration(
-              hintText: '5',
-              labelText: loc?.translate('minutes_label') ?? 'Minutes',
-              border:
-                  OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text(loc?.cancel ?? 'Cancel'),
-            ),
-            TextButton(
-              onPressed: () {
-                final minutes = int.tryParse(controller.text) ?? 5;
-                _updateSettings(
-                    (s) => s.copyWith(syncInterval: minutes * 60000));
-                Navigator.pop(context);
-              },
-              child: Text(loc?.translate('save_button') ?? 'Save'),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
-  String _formatLastSync(DateTime lastSync) {
-    final now = DateTime.now();
-    final diff = now.difference(lastSync);
-
-    if (diff.inMinutes < 1) {
-      return 'Just now';
-    } else if (diff.inMinutes < 60) {
-      return '${diff.inMinutes} minutes ago';
-    } else if (diff.inHours < 24) {
-      return '${diff.inHours} hours ago';
-    } else {
-      return '${diff.inDays} days ago';
-    }
-  }
-
-  Future<void> _connectGoogleDrive(GoogleDriveService driveService) async {
-    try {
-      final success = await driveService.signIn();
-      if (!success && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Failed to connect to Google Drive')),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e')),
-        );
-      }
-    }
-  }
-
-  Future<void> _showDisconnectDialog(GoogleDriveService driveService) async {
-    final loc = AppLocalizations.of(context);
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => StyledDialog(
-        title: loc?.translate('disconnect_google_drive_title') ??
-            'Disconnect Google Drive',
-        message: loc?.translate('disconnect_google_drive_message') ??
-            'Are you sure you want to disconnect from Google Drive? '
-                'Your local notes will not be deleted, but sync will be disabled.',
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(loc?.cancel ?? 'Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(loc?.translate('disconnect') ?? 'Disconnect'),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed == true) {
-      await driveService.disconnect();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Disconnected from Google Drive')),
-        );
-      }
-    }
-  }
-
-  Future<void> _syncNow(GoogleDriveService driveService) async {
-    try {
-      final databaseService =
-          Provider.of<DatabaseService>(context, listen: false);
-      final notesService = Provider.of<NotesService>(context, listen: false);
-      final backupService = BackupService(databaseService);
-
-      // Get local data in desktop-compatible format
-      final localData = await backupService.exportToDesktopFormat();
-
-      // Perform sync with media files included
-      final result = await driveService.syncWithMedia(
-        localData: localData,
-        applyData: (data) async {
-          // Import the synced data
-          await backupService.importFromDesktopFormat(data);
-        },
-        onProgress: (status) {
-          // Update status in real-time if needed
-          debugPrint('Sync progress: $status');
-        },
-      );
-
-      if (mounted) {
-        if (result.encryptionRequired) {
-          // Show passphrase dialog
-          _showPassphraseDialog(driveService, isRequired: true);
-        } else {
-          // Refresh notes list after successful sync
-          if (result.success &&
-              (result.notesDownloaded > 0 ||
-                  result.action == 'download' ||
-                  result.action == 'merge')) {
-            await notesService.loadNotes();
-            await notesService.loadTags();
-          }
-
-          // Build sync message including media stats
-          String message = result.message;
-          if (result.success) {
-            final mediaStats = <String>[];
-            if (result.mediaUploaded > 0) {
-              mediaStats.add('${result.mediaUploaded} media uploaded');
-            }
-            if (result.mediaDownloaded > 0) {
-              mediaStats.add('${result.mediaDownloaded} media downloaded');
-            }
-            if (mediaStats.isNotEmpty) {
-              message = '$message (${mediaStats.join(', ')})';
-            }
-          }
-
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(message),
-              backgroundColor: result.success ? Colors.green : Colors.red,
-            ),
-          );
-        }
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Sync failed: $e')),
-        );
-      }
-    }
-  }
-
-  Future<void> _showPassphraseDialog(
-    GoogleDriveService driveService, {
-    bool isEnabling = false,
-    bool isRequired = false,
-  }) async {
-    final controller = TextEditingController();
-    final confirmController = TextEditingController();
-    final formKey = GlobalKey<FormState>();
-    bool obscureText = true;
-
-    final result = await showDialog<String?>(
-      context: context,
-      barrierDismissible: !isRequired,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setState) => StyledDialog(
-          title: isRequired
-              ? 'Enter Passphrase'
-              : isEnabling
-                  ? 'Set E2EE Passphrase'
-                  : 'Change Passphrase',
-          content: Form(
-            key: formKey,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (isRequired)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 16),
-                    child: Text(
-                      'The cloud data is encrypted. Enter your passphrase to decrypt it.',
-                      style: Theme.of(context).textTheme.bodyMedium,
-                    ),
-                  ),
-                if (isEnabling)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 16),
-                    child: Text(
-                      'Choose a strong passphrase to encrypt your sync data. '
-                      'Remember it - there is no way to recover your data if you forget it.',
-                      style: Theme.of(context).textTheme.bodyMedium,
-                    ),
-                  ),
-                TextFormField(
-                  controller: controller,
-                  obscureText: obscureText,
-                  autofocus: true,
-                  decoration: InputDecoration(
-                    labelText: 'Passphrase',
-                    hintText: 'Enter your passphrase',
-                    border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12)),
-                    suffixIcon: IconButton(
-                      icon: Icon(obscureText
-                          ? Icons.visibility
-                          : Icons.visibility_off),
-                      onPressed: () =>
-                          setState(() => obscureText = !obscureText),
-                    ),
-                  ),
-                  validator: (value) {
-                    if (value == null || value.isEmpty) {
-                      return 'Passphrase is required';
-                    }
-                    final validation =
-                        EncryptionService.validatePassphrase(value);
-                    if (!validation.isValid) {
-                      return validation.errors.first;
-                    }
-                    return null;
-                  },
-                ),
-                if (isEnabling) ...[
-                  const SizedBox(height: 16),
-                  TextFormField(
-                    controller: confirmController,
-                    obscureText: obscureText,
-                    decoration: InputDecoration(
-                      labelText: 'Confirm Passphrase',
-                      hintText: 'Re-enter your passphrase',
-                      border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12)),
-                    ),
-                    validator: (value) {
-                      if (value != controller.text) {
-                        return 'Passphrases do not match';
-                      }
-                      return null;
-                    },
-                  ),
-                ],
-              ],
-            ),
-          ),
-          actions: [
-            if (!isRequired)
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('Cancel'),
-              ),
-            FilledButton(
-              onPressed: () {
-                if (formKey.currentState!.validate()) {
-                  Navigator.pop(context, controller.text);
-                }
-              },
-              child: Text(isEnabling ? 'Enable Encryption' : 'Confirm'),
-            ),
-          ],
-        ),
-      ),
-    );
-
-    if (result != null && result.isNotEmpty) {
-      await driveService.updateEncryptionSettings(
-        enabled: true,
-        passphrase: result,
-      );
-
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(isEnabling
-                ? 'End-to-end encryption enabled'
-                : 'Passphrase updated'),
-            backgroundColor: Colors.green,
-          ),
-        );
-
-        // If passphrase was required for sync, retry sync
-        if (isRequired) {
-          _syncNow(driveService);
-        }
-      }
-    }
-  }
-
-  Future<void> _showDisableEncryptionDialog(
-      GoogleDriveService driveService) async {
-    final loc = AppLocalizations.of(context);
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => StyledDialog(
-        title:
-            loc?.translate('disable_encryption_title') ?? 'Disable Encryption',
-        isDestructive: true,
-        message: loc?.translate('disable_encryption_message') ??
-            'Are you sure you want to disable end-to-end encryption?\n\n'
-                'Your data will be synced without encryption. '
-                'Existing encrypted backups on Google Drive will remain encrypted '
-                'until the next sync overwrites them.',
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(loc?.cancel ?? 'Cancel'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(context).colorScheme.error,
-            ),
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(loc?.translate('disable_button') ?? 'Disable'),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed == true) {
-      await driveService.updateEncryptionSettings(enabled: false);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('End-to-end encryption disabled')),
-        );
-      }
-    }
   }
 
   Future<void> _exportBackup() async {

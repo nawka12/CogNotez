@@ -281,6 +281,24 @@ class Local {
         await b.commit(noResult: true);
       });
 
+  /// Drops the cached listing and cursor (sync turned off): the next round lists everything again.
+  Future<void> forgetListing() => _db.transaction((txn) async {
+        await txn.delete('sync_names');
+        await txn.delete('settings', where: 'key = ?', whereArgs: [cursorKey]);
+      });
+
+  /// True when a round would upload something (a changed note or a pending purge).
+  Future<bool> hasPending() async {
+    const dirty = 'SELECT 1 AS x FROM notes n LEFT JOIN sync_state s ON s.id = n.id WHERE n.rev IS NOT NULL '
+        'AND (s.base_rev IS NULL OR s.base_rev != n.rev) '
+        "AND NOT (n.is_password_protected = 1 AND NOT (n.cipher_format IN ('v4', 'v5') AND IFNULL(n.encrypted_content, '') != '')) LIMIT 1";
+    return await _one(_db, dirty) != null || await _one(_db, 'SELECT 1 AS x FROM purged LIMIT 1') != null;
+  }
+
+  /// Conflicted copies that are not in the trash.
+  Future<int> conflicts() async =>
+      Sqflite.firstIntValue(await _db.rawQuery('SELECT count(*) FROM notes WHERE conflict_of IS NOT NULL AND deleted_at IS NULL')) ?? 0;
+
   /// Joining a different remote: nothing local is known there, so every note uploads again under a fresh rev.
   Future<void> resetForNewRemote() => _db.transaction((txn) async {
         for (final t in ['sync_state', 'purged', 'sync_names']) {

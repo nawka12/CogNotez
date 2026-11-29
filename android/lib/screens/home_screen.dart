@@ -1,14 +1,10 @@
-import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import '../models/note.dart';
 import '../services/notes_service.dart';
 import '../services/theme_service.dart';
-import '../services/google_drive_service.dart';
-import '../services/settings_service.dart';
-import '../services/database_service.dart';
-import '../services/backup_service.dart';
+import '../services/sync_service.dart';
 import '../utils/app_theme.dart';
 import '../l10n/app_localizations.dart';
 import 'note_editor_screen.dart';
@@ -33,115 +29,18 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _showAdvancedSearch = false;
   SearchFilters _searchFilters = SearchFilters();
 
-  // Auto sync timer
-  Timer? _autoSyncTimer;
-  bool _isAutoSyncing = false;
-
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _refreshData();
-      _setupAutoSync();
     });
   }
 
   @override
   void dispose() {
-    _autoSyncTimer?.cancel();
     _searchController.dispose();
     super.dispose();
-  }
-
-  /// Setup auto sync timer based on settings
-  void _setupAutoSync() {
-    final settingsService =
-        Provider.of<SettingsService>(context, listen: false);
-    settingsService.addListener(_onSettingsChanged);
-    _updateAutoSyncTimer();
-  }
-
-  /// Handle settings changes
-  void _onSettingsChanged() {
-    _updateAutoSyncTimer();
-  }
-
-  /// Update the auto sync timer based on current settings
-  void _updateAutoSyncTimer() {
-    _autoSyncTimer?.cancel();
-    _autoSyncTimer = null;
-
-    final settingsService =
-        Provider.of<SettingsService>(context, listen: false);
-    final settings = settingsService.settings;
-
-    if (!settings.autoSync) {
-      debugPrint('[AutoSync] Auto sync disabled');
-      return;
-    }
-
-    final intervalMs = settings.syncInterval;
-    if (intervalMs <= 0) {
-      debugPrint('[AutoSync] Invalid sync interval: $intervalMs');
-      return;
-    }
-
-    debugPrint(
-        '[AutoSync] Starting auto sync timer with interval: ${intervalMs ~/ 60000} minutes');
-    _autoSyncTimer = Timer.periodic(Duration(milliseconds: intervalMs), (_) {
-      _performAutoSync();
-    });
-  }
-
-  /// Perform auto sync with Google Drive
-  Future<void> _performAutoSync() async {
-    if (_isAutoSyncing) {
-      debugPrint('[AutoSync] Sync already in progress, skipping');
-      return;
-    }
-
-    final driveService =
-        Provider.of<GoogleDriveService>(context, listen: false);
-    if (!driveService.status.isConnected) {
-      debugPrint('[AutoSync] Not connected to Google Drive, skipping');
-      return;
-    }
-
-    if (driveService.status.isSyncing) {
-      debugPrint('[AutoSync] Manual sync in progress, skipping');
-      return;
-    }
-
-    _isAutoSyncing = true;
-    debugPrint('[AutoSync] Starting automatic sync...');
-
-    try {
-      final databaseService =
-          Provider.of<DatabaseService>(context, listen: false);
-      final notesService = Provider.of<NotesService>(context, listen: false);
-      final backupService = BackupService(databaseService);
-
-      // Get local data in desktop-compatible format
-      final localData = await backupService.exportToDesktopFormat();
-
-      // Perform sync with media files
-      final result = await driveService.syncWithMedia(
-        localData: localData,
-        applyData: (data) async {
-          // Import the synced data
-          await backupService.importFromDesktopFormat(data);
-          // Reload notes to reflect changes
-          await notesService.loadNotes();
-          await notesService.loadTags();
-        },
-      );
-
-      debugPrint('[AutoSync] Auto sync completed: ${result.message}');
-    } catch (e) {
-      debugPrint('[AutoSync] Auto sync failed: $e');
-    } finally {
-      _isAutoSyncing = false;
-    }
   }
 
   Future<void> _refreshData() async {
@@ -361,6 +260,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 ? 'Switch to light mode'
                 : 'Switch to dark mode',
           ),
+          // Sync status
+          const _SyncStatusButton(),
           // Settings button
           IconButton(
             icon: Icon(Icons.settings, size: isMobile ? 22 : 24),
@@ -440,6 +341,35 @@ class _HomeScreenState extends State<HomeScreen> {
         onPressed: _createNewNote,
         tooltip: AppLocalizations.of(context)?.newNote ?? 'New note',
         child: const Icon(Icons.add),
+      ),
+    );
+  }
+}
+
+/// Synced / syncing / needs attention; opens Settings at the Sync section.
+class _SyncStatusButton extends StatelessWidget {
+  const _SyncStatusButton();
+
+  @override
+  Widget build(BuildContext context) {
+    final sync = context.watch<SyncService>();
+    if (sync.state == SyncState.off) return const SizedBox.shrink();
+    final loc = AppLocalizations.of(context);
+    final (icon, tip) = switch (sync.state) {
+      SyncState.syncing => (Icons.sync, loc?.translate('sync_syncing') ?? 'Syncing…'),
+      SyncState.idle => (Icons.cloud_done_outlined, loc?.translate('sync_open') ?? 'Open sync settings'),
+      _ => (Icons.cloud_off_outlined, loc?.translate('sync_error') ?? 'Sync error'),
+    };
+    return IconButton(
+      icon: Icon(icon,
+          size: 22,
+          color: sync.state == SyncState.error || sync.state == SyncState.needsPassphrase
+              ? Theme.of(context).colorScheme.error
+              : null),
+      tooltip: tip,
+      onPressed: () => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (context) => const SettingsScreen(showSync: true)),
       ),
     );
   }

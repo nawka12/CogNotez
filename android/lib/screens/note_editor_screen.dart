@@ -9,6 +9,9 @@ import 'package:file_picker/file_picker.dart';
 import '../models/note.dart';
 import '../models/tag.dart';
 import '../services/notes_service.dart';
+import '../services/database_service.dart';
+import '../services/encryption_service.dart';
+import '../services/sync_service.dart';
 import '../services/export_service.dart';
 import '../services/ai_service.dart';
 import '../services/settings_service.dart';
@@ -67,6 +70,11 @@ class _NoteEditorScreenState extends State<NoteEditorScreen>
   bool _hasChanges = false;
   bool _isNew = false;
   late Note _currentNote;
+
+  /// The note as this editor last loaded or saved it. Saves write only what differs from it, on top of the current
+  /// database row, so a change that sync applied meanwhile (pin, tags, title...) is not overwritten.
+  late Note _base;
+  StreamSubscription<List<String>>? _syncSub;
   final ExportService _exportService = ExportService();
 
   // Find & Replace
@@ -101,7 +109,8 @@ class _NoteEditorScreenState extends State<NoteEditorScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _isNew = widget.isNew;
-    _currentNote = widget.note;
+    _currentNote = _base = widget.note;
+    _syncSub = Provider.of<SyncService>(context, listen: false).changedNotes.listen(_onSyncChanged);
     _currentPassword = widget.password;
     _titleController = TextEditingController(text: widget.note.title);
     _contentController = TextEditingController(text: widget.note.content);
@@ -122,6 +131,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _syncSub?.cancel();
     _stopAutoSave();
     _titleController.dispose();
     _contentController.dispose();
@@ -173,9 +183,10 @@ class _NoteEditorScreenState extends State<NoteEditorScreen>
             password: _currentPassword);
         _isNew = false;
       } else {
-        await notesService.updateNote(updatedNote,
+        await notesService.patchNote(_base, updatedNote,
             password: _currentPassword);
       }
+      _base = updatedNote;
 
       if (mounted) {
         setState(() {
@@ -189,6 +200,35 @@ class _NoteEditorScreenState extends State<NoteEditorScreen>
     } finally {
       _isSaving = false;
     }
+  }
+
+  /// Sync changed this note: with no unsaved edits show what it applied; otherwise the local edit wins (the next save
+  /// writes only the fields edited here).
+  Future<void> _onSyncChanged(List<String> ids) async {
+    if (!ids.contains(_base.id) || _isNew || _hasChanges || _isSaving) return;
+    var fresh = await Provider.of<DatabaseService>(context, listen: false).getNoteById(_base.id);
+    if (fresh == null || !mounted || _hasChanges || _isSaving) return;
+    if (fresh.isPasswordProtected) {
+      final password = _currentPassword;
+      final envelope = fresh.encryptedContent;
+      if (password == null || envelope == null) return;
+      try {
+        fresh = fresh.copyWith(
+            content: await EncryptionService.decryptNote(
+                id: fresh.id, encrypted: envelope, salt: fresh.encryptionSalt, iv: fresh.encryptionIv, password: password));
+      } catch (_) {
+        return; // not openable with this password: leave the editor as it is
+      }
+      if (!mounted || _hasChanges || _isSaving) return;
+    }
+    setState(() {
+      _base = _currentNote = fresh!;
+      _lastTitleText = fresh.title;
+      _lastContentText = fresh.content;
+      if (_titleController.text != fresh.title) _titleController.text = fresh.title;
+      if (_contentController.text != fresh.content) _contentController.text = fresh.content;
+    });
+    _saveState();
   }
 
   void _onTitleChanged() {
@@ -326,9 +366,10 @@ class _NoteEditorScreenState extends State<NoteEditorScreen>
         await notesService.createNote(updatedNote,
             password: _currentPassword);
       } else {
-        await notesService.updateNote(updatedNote,
+        await notesService.patchNote(_base, updatedNote,
             password: _currentPassword);
       }
+      _base = updatedNote;
 
       setState(() {
         _hasChanges = false;
@@ -941,7 +982,8 @@ class _NoteEditorScreenState extends State<NoteEditorScreen>
 
       // Save the changes to database immediately
       final notesService = Provider.of<NotesService>(context, listen: false);
-      await notesService.updateNote(unlockedNote);
+      await notesService.patchNote(_base, unlockedNote);
+      _base = unlockedNote;
 
       _showMessage('Password protection removed');
     } catch (e) {

@@ -14,6 +14,9 @@ class NotesService extends ChangeNotifier {
 
   static const int maxPinnedNotes = 3;
 
+  /// Called after every change made on this device (sync schedules a round from it).
+  VoidCallback? onLocalChange;
+
   NotesService(this._databaseService) {
     // Initialize with "all" folder selected
     _selectedFolder = 'all';
@@ -41,17 +44,27 @@ class NotesService extends ChangeNotifier {
   Future<void> createNote(Note note, {String? password}) async {
     await _databaseService.createNote(note, password: password);
     await loadNotes();
+    onLocalChange?.call();
   }
 
   Future<void> updateNote(Note note, {String? password}) async {
     await _databaseService.updateNote(note, password: password);
     await loadNotes();
+    onLocalChange?.call();
+  }
+
+  /// Saves only what the editor changed since [base]; a sync that changed the note meanwhile is kept.
+  Future<void> patchNote(Note base, Note edited, {String? password}) async {
+    await _databaseService.patchNote(base, edited, password: password);
+    await loadNotes();
+    onLocalChange?.call();
   }
 
   /// Deleting from the UI moves the note to the trash.
   Future<void> deleteNote(String id) async {
     await _databaseService.trashNote(id);
     await loadNotes();
+    onLocalChange?.call();
   }
 
   Future<List<Note>> getTrashedNotes() => _databaseService.getTrashedNotes();
@@ -59,11 +72,18 @@ class NotesService extends ChangeNotifier {
   Future<void> restoreNote(String id) async {
     await _databaseService.restoreNote(id);
     await loadNotes();
+    onLocalChange?.call();
   }
 
-  Future<void> purgeNote(String id) => _databaseService.purgeNote(id);
+  Future<void> purgeNote(String id) async {
+    await _databaseService.purgeNote(id);
+    onLocalChange?.call();
+  }
 
-  Future<void> emptyTrash() => _databaseService.emptyTrash();
+  Future<void> emptyTrash() async {
+    await _databaseService.emptyTrash();
+    onLocalChange?.call();
+  }
 
   Future<void> searchNotes(String query) async {
     _searchQuery = query;
@@ -143,6 +163,7 @@ class NotesService extends ChangeNotifier {
 
     await _databaseService.updateNote(updatedNote);
     await loadNotes();
+    onLocalChange?.call();
     return true;
   }
 
@@ -177,6 +198,7 @@ class NotesService extends ChangeNotifier {
 
     await _databaseService.createNote(duplicatedNote);
     await loadNotes();
+    onLocalChange?.call();
     return duplicatedNote;
   }
 
@@ -188,11 +210,13 @@ class NotesService extends ChangeNotifier {
   Future<void> updateTag(Tag tag) async {
     await _databaseService.updateTag(tag);
     await loadTags();
+    onLocalChange?.call();
   }
 
   Future<void> deleteTag(String id) async {
     await _databaseService.deleteTag(id);
     await loadTags();
     await loadNotes();
+    onLocalChange?.call();
   }
 }

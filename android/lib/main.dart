@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -7,7 +9,9 @@ import 'screens/splash_screen.dart';
 import 'services/theme_service.dart';
 import 'services/database_service.dart';
 import 'services/notes_service.dart';
-import 'services/google_drive_service.dart';
+import 'services/media_storage_service.dart';
+import 'services/sync_service.dart';
+import 'database/database_helper.dart';
 import 'services/template_service.dart';
 import 'services/settings_service.dart';
 import 'utils/app_theme.dart';
@@ -16,6 +20,8 @@ import 'utils/app_theme.dart';
 late DatabaseService _databaseService;
 late TemplateService _templateService;
 late SettingsService _settingsService;
+late NotesService _notesService;
+late SyncService _syncService;
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -24,6 +30,16 @@ void main() async {
   _databaseService = DatabaseService();
   _templateService = TemplateService();
   _settingsService = SettingsService();
+  _notesService = NotesService(_databaseService);
+  _syncService = SyncService(
+    db: DatabaseHelper.instance,
+    mediaDir: () => MediaStorageService().mediaDirectory,
+    reloadNotes: () async {
+      await _notesService.loadNotes();
+      await _notesService.loadTags();
+    },
+  );
+  _notesService.onLocalChange = _syncService.noteChanged;
 
   // Pre-load settings for theme/language (quick operation)
   await _settingsService.loadSettings();
@@ -32,9 +48,8 @@ void main() async {
     MultiProvider(
       providers: [
         ChangeNotifierProvider(create: (_) => ThemeService()),
-        ChangeNotifierProvider(
-            create: (_) => NotesService(_databaseService)),
-        ChangeNotifierProvider(create: (_) => GoogleDriveService()),
+        ChangeNotifierProvider.value(value: _notesService),
+        ChangeNotifierProvider.value(value: _syncService),
         ChangeNotifierProvider.value(value: _templateService),
         Provider.value(value: _databaseService),
         ChangeNotifierProvider.value(value: _settingsService),
@@ -51,8 +66,23 @@ class CogNotezApp extends StatefulWidget {
   State<CogNotezApp> createState() => _CogNotezAppState();
 }
 
-class _CogNotezAppState extends State<CogNotezApp> {
+class _CogNotezAppState extends State<CogNotezApp> with WidgetsBindingObserver {
   bool _isInitialized = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) => _syncService.lifecycle(state);
 
   Future<void> _initialize() async {
     // Initialize database
@@ -65,6 +95,9 @@ class _CogNotezAppState extends State<CogNotezApp> {
     final notesService = Provider.of<NotesService>(context, listen: false);
     await notesService.loadNotes();
     await notesService.loadTags();
+
+    // Sync starts in the background: a slow sign-in must not hold up the splash screen.
+    unawaited(_syncService.init());
   }
 
   void _onSplashComplete() {

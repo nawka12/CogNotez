@@ -26,6 +26,10 @@ class DatabaseService {
     return await _db.updateNote(note, password: password);
   }
 
+  /// Saves only what the editor changed since [base]; see [DatabaseHelper.patchNote].
+  Future<void> patchNote(Note base, Note edited, {String? password}) =>
+      _db.patchNote(base, edited, password: password);
+
   /// Moves the note to the trash.
   Future<int> trashNote(String id) async {
     return await _db.trashNote(id);
