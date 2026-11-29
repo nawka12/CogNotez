@@ -435,6 +435,11 @@ void main() {
     final differs = await a.create(title: 'Diverges', body: 'v1');
     await settle([a, b], remote);
     await a.save(differs, body: 'A only'); // never uploaded to the old remote
+    // B's copy must be the newer one: a device joining with an older copy adopts the remote's (join rule), no copy.
+    for (var i = 0; (await b.note(differs)).updatedAt.isBefore((await a.note(differs)).updatedAt); i++) {
+      await b.save(differs, body: 'B scratch $i');
+    }
+    await b.save(differs, body: 'B only');
 
     final fresh = MemoryRemote();
     Future<Future<void> Function()> join(Device d) async {
@@ -456,7 +461,7 @@ void main() {
     await expectSame(a, b);
     expect((await a.note(same)).content, 'base body');
     expect([for (final n in await copies(a)) n['conflict_of']], [differs]); // two root revisions, different bodies
-    expect([for (final x in await bodies(a)) if (x == 'A only' || x == 'v1') x]..sort(), ['A only', 'v1']);
+    expect([for (final x in await bodies(a)) if (x == 'A only' || x == 'B only') x]..sort(), ['A only', 'B only']);
   });
 
   test('14. a duplicate-name race on a non-atomic remote: every device applies the file readers see', () async {

@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import 'crypto.dart';
 import 'format.dart';
 import 'graph.dart';
+import 'hlc.dart' show parseRev;
 import 'limits.dart';
 import 'local.dart';
 import 'media.dart';
@@ -185,74 +186,89 @@ Future<RoundResult> syncRound(RoundDeps d) async {
     return true;
   }
 
-  final dirty = await local.dirty(d.deviceName);
-  final purged = await local.purged();
-  final uploads = dirty.length + purged.length;
-  for (final (i, o) in dirty.indexed) {
-    if (uploads > 0) progress(SyncPhase.upload, i, uploads);
-    if (unusable(o.id, o.rev)) continue;
-    final bytes = serialize(o);
-    if (bytes.length > maxObjectBytes || o.body.length > Limits.body) {
-      warn('"${o.title.isEmpty ? 'Untitled' : o.title}" is too large to sync (over 8 MB).');
-      continue;
-    }
-    for (final sha in o.media) {
-      final name = remoteMediaName(sha);
-      if (known.contains(name) || createdNames.contains(name)) continue;
-      final file = await localMedia(sha);
-      if (file == null) {
-        warn('media ${sha.substring(0, 12)} is missing on this device');
+  Future<void> upload() async {
+    final dirty = await local.dirty(d.deviceName);
+    final purged = await local.purged();
+    final uploads = dirty.length + purged.length;
+    for (final (i, o) in dirty.indexed) {
+      if (uploads > 0) progress(SyncPhase.upload, i, uploads);
+      if (unusable(o.id, o.rev)) continue;
+      final bytes = serialize(o);
+      if (bytes.length > maxObjectBytes || o.body.length > Limits.body) {
+        warn('"${o.title.isEmpty ? 'Untitled' : o.title}" is too large to sync (over 8 MB).');
         continue;
       }
-      await put(name, await file.readAsBytes());
+      for (final sha in o.media) {
+        final name = remoteMediaName(sha);
+        if (known.contains(name) || createdNames.contains(name)) continue;
+        final file = await localMedia(sha);
+        if (file == null) {
+          warn('media ${sha.substring(0, 12)} is missing on this device');
+          continue;
+        }
+        await put(name, await file.readAsBytes());
+      }
+      await put(objectName(o.id, o.rev, o.parents, enc), bytes);
+      await local.markUploaded(o);
     }
-    await put(objectName(o.id, o.rev, o.parents, enc), bytes);
-    await local.markUploaded(o);
+    for (final (i, pg) in purged.indexed) {
+      progress(SyncPhase.upload, dirty.length + i, uploads);
+      final tomb = Tombstone(
+          id: pg.id,
+          rev: hlc.now(),
+          parents: [pg.rev],
+          device: local.deviceId,
+          deviceName: d.deviceName.length > deviceNameMax ? d.deviceName.substring(0, deviceNameMax) : d.deviceName);
+      if (unusable(tomb.id, tomb.rev)) continue;
+      await put(objectName(tomb.id, tomb.rev, tomb.parents, enc), serialize(tomb));
+      await local.markTombstoneUploaded(tomb, pg.rev);
+    }
+    if (uploads > 0) progress(SyncPhase.upload, uploads, uploads);
   }
-  for (final (i, pg) in purged.indexed) {
-    progress(SyncPhase.upload, dirty.length + i, uploads);
-    final tomb = Tombstone(
-        id: pg.id,
-        rev: hlc.now(),
-        parents: [pg.rev],
-        device: local.deviceId,
-        deviceName: d.deviceName.length > deviceNameMax ? d.deviceName.substring(0, deviceNameMax) : d.deviceName);
-    if (unusable(tomb.id, tomb.rev)) continue;
-    await put(objectName(tomb.id, tomb.rev, tomb.parents, enc), serialize(tomb));
-    await local.markTombstoneUploaded(tomb, pg.rev);
-  }
-  if (uploads > 0) progress(SyncPhase.upload, uploads, uploads);
-  // Step 5 applies a head only to notes unchanged since here, so a note uploaded above takes its merge this round.
-  final snap = await local.snapshot();
 
   // 3. List and build the graphs.
-  progress(SyncPhase.list, 0, 0);
-  final listing = await t.list(await local.cursor(), onPage: (n) => progress(SyncPhase.list, n, 0));
-  progress(SyncPhase.list, listing.added.length, listing.added.length);
-  final names = listing.full ? <String>{} : {...known};
-  if (!listing.full) names.removeAll(listing.removed);
-  names.addAll(listing.added.map((e) => e.name));
-  names.addAll(createdNames);
-  final objects = <ObjectName>[];
-  for (final n in names) {
-    final pn = parseObjectName(n);
-    if (pn != null && pn.encrypted == enc) objects.add(pn); // never read plaintext objects on an encrypted remote
-  }
-  final graphs = buildGraphs(objects);
+  late Set<String> names;
+  late ListResult listing;
+  late Map<String, NoteGraph> graphs;
 
-  // 5 (clock). The next local rev must be greater than anything seen (within hlc.maxDriftMs of the wall clock).
-  // receive() caps another device's far-future rev, so also receive this device's own greatest rev in full: own revs
-  // must stay unique.
-  var top = '';
-  var own = '';
-  for (final o in objects) {
-    for (final r in [o.rev, ...o.parents]) {
-      if (r.compareTo(top) > 0) top = r;
-      if (r.compareTo(own) > 0 && r.endsWith('-${local.deviceId}')) own = r;
+  /// Adds what this round created to the listing, so merges see this device's uploads.
+  void absorbCreated() {
+    names.addAll(createdNames);
+    for (final n in createdNames) {
+      final pn = parseObjectName(n);
+      if (pn != null && pn.encrypted == enc) graphs.putIfAbsent(pn.id, NoteGraph.new).add(pn.rev, pn.parents, pn.name);
     }
   }
-  for (final r in [top, own]) {
-    if (r.isNotEmpty) hlc.receive(r);
+
+  Future<void> listRemote() async {
+    progress(SyncPhase.list, 0, 0);
+    listing = await t.list(await local.cursor(), onPage: (n) => progress(SyncPhase.list, n, 0));
+    progress(SyncPhase.list, listing.added.length, listing.added.length);
+    names = listing.full ? <String>{} : {...known};
+    if (!listing.full) names.removeAll(listing.removed);
+    names.addAll(listing.added.map((e) => e.name));
+    final objects = <ObjectName>[];
+    for (final n in {...names, ...createdNames}) {
+      final pn = parseObjectName(n);
+      if (pn != null && pn.encrypted == enc) objects.add(pn); // never read plaintext objects on an encrypted remote
+    }
+    graphs = buildGraphs(objects);
+    names.addAll(createdNames);
+
+    // 5 (clock). The next local rev must be greater than anything seen (within hlc.maxDriftMs of the wall clock).
+    // receive() caps another device's far-future rev, so also receive this device's own greatest rev in full: own revs
+    // must stay unique.
+    var top = '';
+    var own = '';
+    for (final o in objects) {
+      for (final r in [o.rev, ...o.parents]) {
+        if (r.compareTo(top) > 0) top = r;
+        if (r.compareTo(own) > 0 && r.endsWith('-${local.deviceId}')) own = r;
+      }
+    }
+    for (final r in [top, own]) {
+      if (r.isNotEmpty) hlc.receive(r);
+    }
   }
 
   final cache = <String, RevObject>{};
@@ -278,6 +294,97 @@ Future<RoundResult> syncRound(RoundDeps d) async {
         return name == null ? null : loadByName(name);
       };
 
+  final changed = <String>[];
+
+  Future<void> download(String sha) async {
+    final name = remoteMediaName(sha);
+    final data = await t.read(name);
+    if (data == null) return warn('media ${sha.substring(0, 12)} is not on the remote yet');
+    Uint8List plain;
+    try {
+      plain = dek != null ? await decryptBlob(dek, aadOf(name), data) : data;
+    } catch (_) {
+      return warn('media ${sha.substring(0, 12)} could not be decrypted');
+    }
+    if (plain.length > maxMediaBytes || sha256hex(plain) != sha) return warn('media ${sha.substring(0, 12)} failed its checksum');
+    final mime = sniffMime(plain);
+    await Directory(d.mediaDir).create(recursive: true);
+    final file = File(p.join(d.mediaDir, '$sha${extForMime(mime)}'));
+    if (!await file.exists() || await file.length() == 0) await file.writeAsBytes(plain);
+    await db.insertMedia(sha, mime, plain.length);
+  }
+
+  Future<bool> applyHead(RevObject o, String? expectRev, {bool replace = false}) async {
+    if (o is NoteRev) {
+      for (final sha in o.media) {
+        if (await localMedia(sha) == null) await download(sha);
+      }
+    }
+    return local.apply(o, expectRev, warn, replace: replace);
+  }
+
+  // The join rule (§6/§7): a note is unanchored when its base is null or gone from the remote (a device that joins
+  // with copies it never synced, or a remote that lost this device's uploads). Notes already handled here are
+  // skipped by step 5.
+  final joined = <String>{};
+
+  /// A note with exactly one remote head: adopt the head when the local copy is not newer (the wall clock only
+  /// decides this, never a merge); otherwise the local copy goes up and §8 settles it. Notes with several heads are
+  /// folded as usual; a note the remote has no trace of uploads again.
+  Future<void> joinUnanchored(Snapshot s) async {
+    for (final id in s.revs.keys.toList()..sort()) {
+      final rev = s.revs[id]!;
+      final base = s.bases[id];
+      final g = graphs[id];
+      if (base != null && g != null && g.has(base)) continue; // anchored
+      final clean = rev == base;
+      // An edit made on a base the remote lost: its rev dates the edit, so the upload and §8 settle it (§9: a copy,
+      // never a loss). Only never-synced notes (base null, revs minted at migration) and clean notes are judged here.
+      if (base != null && !clean) continue;
+      if (g == null) {
+        if (!clean) continue; // dirty: uploads as a new note
+        warn('the remote lost note $id; re-uploading this device\'s copy');
+        await local.restamp(id, rev);
+        continue;
+      }
+      final heads = g.heads();
+      if (heads.length != 1 || heads[0] == rev) continue;
+      final name = g.names[heads[0]];
+      final o = name == null ? null : await loadByName(name);
+      if (o == null) continue;
+      final remoteMs = o is NoteRev ? o.updatedAt : parseRev(o.rev)?.ms ?? 0;
+      joined.add(id);
+      if (s.updated[id]! <= remoteMs) {
+        if (await applyHead(o, rev, replace: true)) changed.add(id);
+      } else if (clean) {
+        warn("the remote lost a revision of note $id; re-uploading this device's copy");
+        await local.restamp(id, rev);
+      }
+    }
+  }
+
+  var snap = await local.snapshot();
+  // The join rule must see the listing before a never-synced note (no base) uploads, but only where the remote may
+  // already hold that id: on the first round with this remote, or when the saved listing has it. Every other round
+  // keeps its order (upload, then list), so merges see the freshest graph; clean notes whose base vanished are judged
+  // on the listing below.
+  final knownIds = {for (final n in known) parseObjectName(n)?.id};
+  final listFirst =
+      await local.cursor() == null || snap.revs.keys.any((id) => snap.bases[id] == null && knownIds.contains(id));
+  if (listFirst) {
+    await listRemote();
+    await joinUnanchored(snap);
+    await upload();
+    absorbCreated();
+    // Step 5 applies a head only to notes unchanged since here, so a note uploaded above takes its merge this round.
+    snap = await local.snapshot();
+  } else {
+    await upload();
+    snap = await local.snapshot();
+    await listRemote();
+    await joinUnanchored(snap);
+  }
+
   // 4. Merge notes with several heads. Copies go up before the merge that hides the losing side.
   final toMerge = (graphs.keys.toList()..sort()).where((id) => graphs[id]!.heads().length >= 2).toList();
   for (final (i, id) in toMerge.indexed) {
@@ -301,6 +408,7 @@ Future<RoundResult> syncRound(RoundDeps d) async {
 
   // 5. Apply each note's single head, one transaction per note.
   String? plan(String id) {
+    if (joined.contains(id)) return null;
     final g = graphs[id]!;
     final heads = g.heads();
     if (heads.length != 1) return null;
@@ -315,25 +423,6 @@ Future<RoundResult> syncRound(RoundDeps d) async {
   final todo = [for (final id in graphs.keys.toList()..sort()) (id, plan(id))];
   final toApply = todo.where((x) => x.$2 == 'apply').length;
   var applying = 0;
-  final changed = <String>[];
-
-  Future<void> download(String sha) async {
-    final name = remoteMediaName(sha);
-    final data = await t.read(name);
-    if (data == null) return warn('media ${sha.substring(0, 12)} is not on the remote yet');
-    Uint8List plain;
-    try {
-      plain = dek != null ? await decryptBlob(dek, aadOf(name), data) : data;
-    } catch (_) {
-      return warn('media ${sha.substring(0, 12)} could not be decrypted');
-    }
-    if (plain.length > maxMediaBytes || sha256hex(plain) != sha) return warn('media ${sha.substring(0, 12)} failed its checksum');
-    final mime = sniffMime(plain);
-    await Directory(d.mediaDir).create(recursive: true);
-    final file = File(p.join(d.mediaDir, '$sha${extForMime(mime)}'));
-    if (!await file.exists() || await file.length() == 0) await file.writeAsBytes(plain);
-    await db.insertMedia(sha, mime, plain.length);
-  }
 
   for (final (id, act) in todo) {
     if (act == null) continue;
@@ -351,12 +440,7 @@ Future<RoundResult> syncRound(RoundDeps d) async {
     final name = g.names[head];
     final o = name == null ? null : await loadByName(name);
     if (o == null) continue;
-    if (o is NoteRev) {
-      for (final sha in o.media) {
-        if (await localMedia(sha) == null) await download(sha);
-      }
-    }
-    if (await local.apply(o, localRev, warn)) changed.add(id);
+    if (await applyHead(o, localRev)) changed.add(id);
   }
   if (toApply > 0) progress(SyncPhase.apply, toApply, toApply);
 

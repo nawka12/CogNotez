@@ -15,10 +15,13 @@ import 'limits.dart';
 const String cursorKey = 'sys.sync_cursor';
 
 class Snapshot {
-  const Snapshot(this.revs, this.bases);
+  const Snapshot(this.revs, this.bases, this.updated);
 
   /// notes.rev of every local note.
   final Map<String, String> revs;
+
+  /// notes.updated_at in ms, read together with [revs]. Only the join rule (engine.dart) compares it with the wall clock.
+  final Map<String, int> updated;
 
   /// sync_state.base_rev, also kept for notes that are gone (the applied tombstone).
   final Map<String, String> bases;
@@ -121,13 +124,17 @@ class Local {
     return o == null ? null : contentHash(o);
   }
 
-  Future<Snapshot> snapshot() async => Snapshot(
-        {for (final r in await _db.rawQuery('SELECT id, rev FROM notes WHERE rev IS NOT NULL')) r['id'] as String: r['rev'] as String},
-        {
-          for (final r in await _db.rawQuery('SELECT id, base_rev FROM sync_state WHERE base_rev IS NOT NULL'))
-            r['id'] as String: r['base_rev'] as String
-        },
-      );
+  Future<Snapshot> snapshot() async {
+    final notes = await _db.rawQuery('SELECT id, rev, updated_at FROM notes WHERE rev IS NOT NULL');
+    return Snapshot(
+      {for (final r in notes) r['id'] as String: r['rev'] as String},
+      {
+        for (final r in await _db.rawQuery('SELECT id, base_rev FROM sync_state WHERE base_rev IS NOT NULL'))
+          r['id'] as String: r['base_rev'] as String
+      },
+      {for (final r in notes) r['id'] as String: _ms(r['updated_at'])},
+    );
+  }
 
   /// Notes whose rev differs from the agreed base, as objects to upload. Locked notes without a syncable envelope
   /// (the legacy Android format) are left out until they are locked again.
@@ -177,7 +184,10 @@ class Local {
 
   /// Applies a head in one transaction (§7.5). Skips (returns false) when the note changed since the snapshot, has a
   /// pending purge, or has local changes, or when the object cannot be stored here (a warning says why).
-  Future<bool> apply(RevObject o, String? expectRev, void Function(String) warn) async {
+  /// [replace] is the join rule's adoption (engine.dart): the note's base is gone from the remote, so its local
+  /// content (dirty or not) is deliberately replaced by [o]. Every other check stays, so a save made since the
+  /// snapshot (a changed rev) or a pending purge still wins.
+  Future<bool> apply(RevObject o, String? expectRev, void Function(String) warn, {bool replace = false}) async {
     String? envelope;
     String? created;
     String? updated;
@@ -203,9 +213,9 @@ class Local {
       if (await _one(txn, 'SELECT 1 AS x FROM purged WHERE id = ?', [o.id]) != null) return false;
       if (cur != null) {
         final s = await _one(txn, 'SELECT base_rev, base_hash FROM sync_state WHERE id = ?', [o.id]);
-        if (s?['base_rev'] != cur['rev']) return false;
+        if (!replace && s?['base_rev'] != cur['rev']) return false;
         final hash = s?['base_hash'];
-        if (hash is String && hash != await _localHash(txn, o.id)) {
+        if (s?['base_rev'] == cur['rev'] && hash is String && hash != await _localHash(txn, o.id)) {
           // Content changed without a new rev: never overwrite it; upload it instead.
           await txn.rawUpdate('UPDATE notes SET rev = ? WHERE id = ?', [_hlc.now(), o.id]);
           return false;

@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:cognotez/models/note.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
@@ -214,6 +215,34 @@ void main() {
       expect(android.map((r) => r['id']), [trashed]);
       expect(android.single['deleted_at'], isNotNull);
       expect(_views(await f.desk.dump()), android);
+    });
+
+    test('f. Android joins with stale copies of the desktop\'s notes: it adopts them, no conflicted copies', skip: skip, () async {
+      final f = await fixture();
+      final one = await f.desk.create(title: 'Desktop one', body: 'current text one', tags: ['desk']);
+      final two = await f.desk.create(title: 'Desktop two', body: 'current text two');
+      await f.desk.sync();
+
+      // The phone's database from before it ever synced: the same ids, older text, fresh revs, no base.
+      final old = DateTime.utc(2026, 3, 1);
+      for (final (id, n) in [(one, 'one'), (two, 'two')]) {
+        await f.android.db.insertNote(Note(id: id, title: 'Stale $n', content: 'old text $n', createdAt: old, updatedAt: old, tags: const []));
+      }
+      final only = await f.android.create(title: 'Phone only', body: 'never on the desktop');
+
+      await f.android.sync();
+      await f.desk.sync();
+      await f.android.sync();
+      await f.desk.sync();
+
+      final android = await _androidView(f.android);
+      final desktop = _views(await f.desk.dump());
+      expect(desktop, android);
+      expect(android.map((r) => r['id']).toSet(), {one, two, only});
+      expect(android.where((r) => r['conflict_of'] != null), isEmpty);
+      expect(android.firstWhere((r) => r['id'] == one)['body'], 'current text one');
+      expect(android.firstWhere((r) => r['id'] == one)['tags'], ['desk']);
+      expect(android.firstWhere((r) => r['id'] == two)['title'], 'Desktop two');
     });
 
     test('e. encrypted remote: Android joins with the passphrase and no plaintext reaches the folder', skip: skip, () async {
