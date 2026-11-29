@@ -33,6 +33,7 @@ class Library {
     if (f.kind === 'trash') return this.trash
     if (f.kind === 'pinned') return this.all.filter((n) => n.pinned)
     if (f.kind === 'conflicts') return this.all.filter((n) => n.conflictOf)
+    if (f.kind === 'untagged') return this.all.filter((n) => !n.tags.length)
     if (f.kind === 'tag') return this.all.filter((n) => hasTag(n.tags, f.tag))
     return this.all
   }

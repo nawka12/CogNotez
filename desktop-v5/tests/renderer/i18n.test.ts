@@ -16,7 +16,7 @@ const holders = (s: string): string[] => [...new Set([...s.matchAll(/\{(\w+)\}/g
 // Keys built at runtime, as t(`prefix.${value}`). Listed in full so a stray key in these families is still caught.
 const DYNAMIC = [
   /^filter\.(all|pinned|trash)$/,
-  /^filter\.(all|pinned|trash|conflicts)\.title$/,
+  /^filter\.(all|pinned|trash|conflicts|untagged)\.title$/,
   /^theme\.(system|light|dark)$/,
   /^settings\.size\.(small|medium|large)$/,
   /^settings\.width\.(narrow|wide|full)$/,

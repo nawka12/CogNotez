@@ -298,7 +298,13 @@ export interface Api {
     restore(id: string): Promise<void>
     deleteForever(id: string): Promise<void>
   }
-  tags: { list(): Promise<Tag[]> }
+  tags: {
+    list(): Promise<Tag[]>
+    /** Renames a tag and its children on every note; resolves with the ids of the notes that changed. */
+    rename(from: string, to: string): Promise<string[]>
+    /** Removes a tag and its children from every note; resolves with the ids of the notes that changed. */
+    remove(name: string): Promise<string[]>
+  }
   search(q: string): Promise<NoteSummary[]>
   settings: {
     get(key: string): Promise<unknown>

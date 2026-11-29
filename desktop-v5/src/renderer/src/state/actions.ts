@@ -1,8 +1,8 @@
 import type { Note } from '../../../shared/api'
 import { t } from '../i18n'
-import { mergeTags } from '../lib/tags'
-import { refresh, scheduleRefresh } from './library.svelte'
-import { adopt, closeTab, flush, openNote, reloadOpen, saveMeta, tabs } from './tabs.svelte'
+import { cleanTag, hasTag, mergeTags } from '../lib/tags'
+import { library, refresh, scheduleRefresh } from './library.svelte'
+import { adopt, closeTab, flush, flushAll, openNote, reloadOpen, saveMeta, tabs } from './tabs.svelte'
 import type { Doc } from './tabs.svelte'
 import { errorText, showToast, ui } from './ui.svelte'
 
@@ -84,6 +84,49 @@ export async function addTags(doc: Doc, names: string[]): Promise<void> {
 
 export async function removeTag(doc: Doc, tag: string): Promise<void> {
   await saveMeta(doc, { tags: doc.note.tags.filter((x) => x !== tag) })
+}
+
+// ---------- rename / delete a tag everywhere ----------
+
+/** Is the list currently filtered on `path` or something below it? */
+const filteredUnder = (path: string): boolean => ui.filter.kind === 'tag' && hasTag([ui.filter.tag], path)
+
+export function askRenameTag(path: string): void {
+  ui.prompt = {
+    title: t('tags.renameTitle'),
+    label: t('tags.renameLabel'),
+    initial: path,
+    confirmLabel: t('tags.renameOk'),
+    run: (value) => {
+      const to = cleanTag(value)
+      if (!to) return void showToast(t('tags.invalid'))
+      if (to !== path) void renameTag(path, to)
+    }
+  }
+}
+
+// Main broadcasts `notes:changed` for the changed notes, which refreshes the list and the open tabs.
+async function renameTag(from: string, to: string): Promise<void> {
+  await flushAll()
+  const ids = await guarded(() => window.api.tags.rename(from, to))
+  if (!ids) return
+  if (ui.filter.kind === 'tag' && filteredUnder(from)) ui.filter = { kind: 'tag', tag: to + ui.filter.tag.slice(from.length) }
+}
+
+export function askDeleteTag(path: string): void {
+  const n = [...library.all, ...library.trash].filter((x) => hasTag(x.tags, path)).length
+  ui.confirm = {
+    title: t('tags.deleteTitle'),
+    message: t('tags.deleteMessage', { tag: path, n }),
+    confirmLabel: t('tags.deleteOk'),
+    run: () =>
+      void (async () => {
+        await flushAll()
+        const ids = await guarded(() => window.api.tags.remove(path))
+        if (!ids) return
+        if (filteredUnder(path)) ui.filter = { kind: 'all' }
+      })()
+  }
 }
 
 // ---------- locked notes ----------

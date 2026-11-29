@@ -521,5 +521,18 @@
   "find.replacedOne": "$行目の一致を置換しました",
   "find.replacedMany": "$件の一致を置換しました",
   "find.currentMatch": "現在の一致",
-  "find.onLine": "行:"
+  "find.onLine": "行:",
+  "tags.untagged": "タグなし",
+  "filter.untagged.title": "タグなし",
+  "list.untaggedEmpty": "タグなしのノートはありません。",
+  "palette.showUntagged": "タグなしのノートを表示",
+  "tags.rename": "タグ名を変更…",
+  "tags.delete": "タグを削除…",
+  "tags.renameTitle": "タグ名を変更",
+  "tags.renameLabel": "タグ名",
+  "tags.renameOk": "変更",
+  "tags.invalid": "タグ名が正しくありません。",
+  "tags.deleteTitle": "タグを削除しますか？",
+  "tags.deleteMessage": "「{tag}」とそのサブタグを{n}件のノートから外します。ノート自体は残ります。",
+  "tags.deleteOk": "タグを削除"
 }

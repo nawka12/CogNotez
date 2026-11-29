@@ -521,5 +521,18 @@
   "find.replacedOne": "kecocokan diganti di baris $",
   "find.replacedMany": "$ kecocokan diganti",
   "find.currentMatch": "kecocokan saat ini",
-  "find.onLine": "di baris"
+  "find.onLine": "di baris",
+  "tags.untagged": "Tanpa tag",
+  "filter.untagged.title": "Tanpa tag",
+  "list.untaggedEmpty": "Tidak ada catatan tanpa tag.",
+  "palette.showUntagged": "Tampilkan catatan tanpa tag",
+  "tags.rename": "Ubah nama tag…",
+  "tags.delete": "Hapus tag…",
+  "tags.renameTitle": "Ubah nama tag",
+  "tags.renameLabel": "Nama tag",
+  "tags.renameOk": "Ubah nama",
+  "tags.invalid": "Nama tag tidak valid.",
+  "tags.deleteTitle": "Hapus tag?",
+  "tags.deleteMessage": "“{tag}” dan sub-tagnya akan dihapus dari {n} catatan. Catatannya tetap ada.",
+  "tags.deleteOk": "Hapus tag"
 }

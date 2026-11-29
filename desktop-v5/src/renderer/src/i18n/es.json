@@ -529,5 +529,19 @@
   "find.replacedOne": "coincidencia reemplazada en la línea $",
   "find.replacedMany": "$ coincidencias reemplazadas",
   "find.currentMatch": "coincidencia actual",
-  "find.onLine": "en la línea"
+  "find.onLine": "en la línea",
+  "tags.untagged": "Sin etiquetas",
+  "filter.untagged.title": "Sin etiquetas",
+  "list.untaggedEmpty": "No hay notas sin etiquetas.",
+  "palette.showUntagged": "Mostrar notas sin etiquetas",
+  "tags.rename": "Renombrar etiqueta…",
+  "tags.delete": "Eliminar etiqueta…",
+  "tags.renameTitle": "Renombrar etiqueta",
+  "tags.renameLabel": "Nombre de la etiqueta",
+  "tags.renameOk": "Renombrar",
+  "tags.invalid": "Ese nombre de etiqueta no es válido.",
+  "tags.deleteTitle": "¿Eliminar etiqueta?",
+  "tags.deleteMessage": "«{tag}» y sus subetiquetas se quitarán de {n} notas. Las notas se conservan.",
+  "tags.deleteMessage_one": "«{tag}» y sus subetiquetas se quitarán de {n} nota. La nota se conserva.",
+  "tags.deleteOk": "Eliminar etiqueta"
 }

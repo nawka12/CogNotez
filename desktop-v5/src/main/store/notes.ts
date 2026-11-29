@@ -309,6 +309,29 @@ export function createStore(db: Db, wall: () => number = Date.now, opts: StoreOp
     }
   }
 
+  const affectedTags = (name: string): Row[] =>
+    db
+      .prepare("SELECT id, name FROM tags WHERE name = ? OR name LIKE ? ESCAPE '\\'")
+      .all(name, `${likeEscape(name)}/%`) as Row[]
+
+  const underTag = (name: string): string[] =>
+    (
+      db
+        .prepare(
+          `SELECT DISTINCT nt.note_id FROM note_tags nt JOIN tags t ON t.id = nt.tag_id
+           WHERE t.name = ? OR t.name LIKE ? ESCAPE '\\'`
+        )
+        .all(name, `${likeEscape(name)}/%`) as Row[]
+    ).map((r) => String(r.note_id))
+
+  /** Tag housekeeping gives notes a new rev (so sync uploads them) but leaves updated_at, so the list keeps its order. */
+  function bumpRevs(ids: string[]): string[] {
+    const up = db.prepare('UPDATE notes SET rev = ? WHERE id = ?')
+    for (const id of ids) up.run(hlc.now(), id)
+    gcTags(db)
+    return ids
+  }
+
   const tags = {
     /** Counts exclude trashed notes; tags that only trashed notes use are hidden. */
     list(): Tag[] {
@@ -321,6 +344,36 @@ export function createStore(db: Db, wall: () => number = Date.now, opts: StoreOp
         )
         .all() as Row[]
       return rows.map((r) => ({ name: String(r.name), count: Number(r.c) }))
+    },
+
+    /** Renames `from` and everything under it (live and trashed notes, locked or not). Returns the changed note ids. */
+    rename(from: string, to: string): string[] {
+      if (from === to) return []
+      const f = from.toLowerCase()
+      const t = to.toLowerCase()
+      if (t.startsWith(`${f}/`)) throw new Error('invalid argument: a tag cannot move into itself')
+      return tx(db, () => {
+        const ids = underTag(from)
+        for (const r of affectedTags(from)) {
+          const name = to + String(r.name).slice(from.length)
+          const same = db.prepare('SELECT id FROM tags WHERE name = ? AND id <> ?').get(name, r.id) as Row | undefined // NOCASE column
+          if (same) {
+            // Merge into the tag that already has this name.
+            db.prepare('INSERT OR IGNORE INTO note_tags(note_id, tag_id) SELECT note_id, ? FROM note_tags WHERE tag_id = ?').run(same.id, r.id)
+            db.prepare('DELETE FROM tags WHERE id = ?').run(r.id)
+          } else db.prepare('UPDATE tags SET name = ? WHERE id = ?').run(name, r.id) // also fixes a case-only change
+        }
+        return bumpRevs(ids)
+      })
+    },
+
+    /** Removes `name` and everything under it from every note. Returns the changed note ids. */
+    remove(name: string): string[] {
+      return tx(db, () => {
+        const ids = underTag(name)
+        for (const r of affectedTags(name)) db.prepare('DELETE FROM tags WHERE id = ?').run(r.id) // cascades note_tags
+        return bumpRevs(ids)
+      })
     }
   }
 

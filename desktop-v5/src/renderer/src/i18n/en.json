@@ -529,5 +529,19 @@
   "find.replacedOne": "replaced match on line $",
   "find.replacedMany": "replaced $ matches",
   "find.currentMatch": "current match",
-  "find.onLine": "on line"
+  "find.onLine": "on line",
+  "tags.untagged": "Untagged",
+  "filter.untagged.title": "Untagged",
+  "list.untaggedEmpty": "No untagged notes.",
+  "palette.showUntagged": "Show untagged notes",
+  "tags.rename": "Rename tag…",
+  "tags.delete": "Delete tag…",
+  "tags.renameTitle": "Rename tag",
+  "tags.renameLabel": "Tag name",
+  "tags.renameOk": "Rename",
+  "tags.invalid": "That isn't a valid tag name.",
+  "tags.deleteTitle": "Delete tag?",
+  "tags.deleteMessage": "“{tag}” and its sub-tags will be removed from {n} notes. The notes themselves stay.",
+  "tags.deleteMessage_one": "“{tag}” and its sub-tags will be removed from {n} note. The note itself stays.",
+  "tags.deleteOk": "Delete tag"
 }

@@ -69,6 +69,7 @@
       a('new', t('note.new'), () => void createNote()),
       a('all', t('palette.showAll'), () => (ui.filter = { kind: 'all' })),
       a('pinned', t('palette.showPinned'), () => (ui.filter = { kind: 'pinned' })),
+      a('untagged', t('palette.showUntagged'), () => (ui.filter = { kind: 'untagged' })),
       a('conflicts', t('palette.showConflicts'), () => (ui.filter = { kind: 'conflicts' })),
       a('trash', t('palette.openTrash'), () => (ui.filter = { kind: 'trash' })),
       a('settings', t('palette.settings'), openSettings),

@@ -189,7 +189,9 @@ async function reload(doc: Doc): Promise<void> {
     return
   }
   if (doc.sealed && fresh.locked) return adopt(doc, fresh)
-  if (fresh.updatedAt === doc.note.updatedAt && fresh.locked === doc.note.locked && (fresh.conflictOf ?? null) === (doc.note.conflictOf ?? null)) return
+  // Tag rename/delete changes tags but keeps updated_at, so the tags have to be compared too.
+  const sameTags = fresh.tags.length === doc.note.tags.length && fresh.tags.every((x, i) => x === doc.note.tags[i])
+  if (fresh.updatedAt === doc.note.updatedAt && fresh.locked === doc.note.locked && (fresh.conflictOf ?? null) === (doc.note.conflictOf ?? null) && sameTags) return
   applyMeta(doc, fresh)
   if (doc.dirty) return // typed while we were fetching
   if (fresh.title !== doc.title) {

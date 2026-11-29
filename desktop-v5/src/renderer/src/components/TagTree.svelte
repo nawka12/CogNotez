@@ -11,6 +11,7 @@
       library.all
     )
   )
+  const untagged = $derived(library.all.filter((n) => !n.tags.length).length)
   const active = $derived(ui.filter.kind === 'tag' ? ui.filter.tag.toLowerCase() : null)
 </script>
 
@@ -21,6 +22,7 @@
       <li>
         <button
           class="tag-btn"
+          data-tag={r.path}
           style:padding-left="{8 + r.depth * 20}px"
           aria-pressed={active === r.path.toLowerCase()}
           onclick={() => (ui.filter = { kind: 'tag', tag: r.path })}
@@ -31,6 +33,13 @@
     {:else}
       <li class="none">{t('tags.none')}</li>
     {/each}
+    {#if rows.length && untagged}
+      <li>
+        <button class="tag-btn" aria-pressed={ui.filter.kind === 'untagged'} onclick={() => (ui.filter = { kind: 'untagged' })}>
+          <Icon name="hash" />{t('tags.untagged')}<span class="n">{untagged}</span>
+        </button>
+      </li>
+    {/if}
   </ul>
 </details>
 

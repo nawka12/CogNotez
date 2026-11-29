@@ -13,7 +13,11 @@ const api: Api = {
     restore: (id) => call('notes:restore', id),
     deleteForever: (id) => call('notes:deleteForever', id)
   },
-  tags: { list: () => call('tags:list') },
+  tags: {
+    list: () => call('tags:list'),
+    rename: (from, to) => call('tags:rename', from, to),
+    remove: (name) => call('tags:remove', name)
+  },
   search: (q) => call('search', q),
   settings: {
     get: (key) => call('settings:get', key),

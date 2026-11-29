@@ -84,6 +84,16 @@ export function registerIpc(store: Store, secrets: Secrets, importer: Importer, 
   })
 
   handle('tags:list', () => store.tags.list())
+  handle('tags:rename', (from, to) => {
+    const ids = store.tags.rename(g.tagName(from), g.tagName(to))
+    if (ids.length) notify(ids)
+    return ids
+  })
+  handle('tags:remove', (name) => {
+    const ids = store.tags.remove(g.tagName(name))
+    if (ids.length) notify(ids)
+    return ids
+  })
   handle('search', (q) => store.search(g.query(q)))
 
   handle('settings:get', (key) => store.settings.get(g.settingKey(key)))

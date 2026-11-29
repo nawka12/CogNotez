@@ -17,8 +17,8 @@ export interface ConfirmData {
   run: () => void
 }
 
-/** The list filters main knows, plus the client-side "conflicted copies" view. */
-export type UiFilter = ListFilter | { kind: 'conflicts' }
+/** The list filters main knows, plus the client-side "conflicted copies" and "untagged" views. */
+export type UiFilter = ListFilter | { kind: 'conflicts' } | { kind: 'untagged' }
 
 export interface PasswordDialogData {
   docId: string

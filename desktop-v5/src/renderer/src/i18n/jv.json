@@ -521,5 +521,18 @@
   "find.replacedOne": "kecocogan diganti ing baris $",
   "find.replacedMany": "$ kecocogan diganti",
   "find.currentMatch": "kecocogan saiki",
-  "find.onLine": "ing baris"
+  "find.onLine": "ing baris",
+  "tags.untagged": "Tanpa tag",
+  "filter.untagged.title": "Tanpa tag",
+  "list.untaggedEmpty": "Ora ana cathetan tanpa tag.",
+  "palette.showUntagged": "Tuduhna cathetan tanpa tag",
+  "tags.rename": "Ganti jeneng tag…",
+  "tags.delete": "Busek tag…",
+  "tags.renameTitle": "Ganti jeneng tag",
+  "tags.renameLabel": "Jeneng tag",
+  "tags.renameOk": "Ganti jeneng",
+  "tags.invalid": "Jeneng tag ora valid.",
+  "tags.deleteTitle": "Busek tag?",
+  "tags.deleteMessage": "“{tag}” lan sub-tage bakal dibusek saka {n} cathetan. Cathetane dhewe tetep ana.",
+  "tags.deleteOk": "Busek tag"
 }
