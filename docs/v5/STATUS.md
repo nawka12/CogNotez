@@ -70,7 +70,7 @@ From a v4 ↔ v5 gap review; each milestone has an e2e script under `tests/e2e/`
 - First launch with no v5 notes imports the v4 profile automatically (summary dialog, no clicks); with any v5 note (live or trashed) it never auto-imports and the manual offer stays.
 - Carried over: notes, tags, media, locked notes, AI conversations and settings, custom templates, theme, language, and v4's own Google OAuth client file (`google-drive-credentials.json`; tokens are not copied, the user reconnects once). If v4 synced, the summary offers Settings → Sync (Sync v2 needs a new setup).
 - Two migrated devices syncing to one remote end with the same notes, no duplicates or conflicted copies (`tests/import-v4.test.ts`). Dry run on the real v4 profile: 162 notes, 10 tags, 21 media, 9 locked, 0 warnings. `tests/e2e/migrate.mjs`.
-- Known cost: desktop ↔ Android sync stops until Android speaks Sync v2.
+- Desktop ↔ Android sync works again once the Android app is on its v6 database (see below).
 
 ## Acceptance run on the packaged AppImage (2026-10-13)
 On scratch copies of the real data, launched like a user (sandbox on, no `--no-sandbox`):
@@ -84,8 +84,32 @@ On scratch copies of the real data, launched like a user (sandbox on, no `--no-s
 - Optional signing secrets (Windows, macOS + notarization).
 - ~~Decide when to publish the first non-prerelease v5~~: 5.0.0 released 2026-11-29.
 
+## Android on Sync v2 (2026-11-29)
+**Framework decision: stay on Flutter.** Leaving it means rewriting all of `android/` (about 17k lines of Dart). Native Kotlin would need about 15–17k new lines and shares nothing with desktop. React Native would need about 14–15k and could reuse only the ~1k lines of TS sync core. Staying took about 4k lines, roughly 20% of the app. No phone or emulator was attached, so a rewritten UI couldn't have been checked beyond compiling.
+
+| Commit | What |
+|---|---|
+| `b55d577` | Sync core in Dart (`android/lib/sync/`: hlc, format, crypto, graph, merge). Reproduces every vector in `sync-v2-fixtures/`. |
+| `87d6af9` | Drive transport (`drive.dart`); memory and folder transports plus the shared contract in `test/support/`. Checked against the desktop's fake Drive server. |
+| `95289ae` | Schema v6 with a backup first (`cognotez.db.pre-v6.bak`). Adds HLC revs, trash, archived, conflict_of, cipher_format, sync_state, purged, sync_names, media, note_media. Media is content-addressed; old ids still resolve through `media.id_map`. New locks are v5 envelopes. PBKDF2 runs natively over a MethodChannel (`MainActivity.kt`). |
+| `7086c92` | Engine and device adapter (`engine.dart`, `local.dart`). Desktop scenarios 1–15 and the 50-seed property test are ported. |
+| `a6b1520` | `SyncService` (Google sign-in with `drive.file`, DEK in secure storage, desktop's schedule, plus a round when the app goes to background), Settings → Sync, a status icon. v4 Drive sync and `googleapis` removed. Editor saves are now patches, and an open note reloads when sync changes it. |
+| `fcbe564` | Trash screen and banner, conflicted-copy chip and banner. Legacy, v4 and conflicted-copy locks re-seal as v5 for their own id on unlock, so they sync. Host screenshots: `SCREENSHOTS_DIR=<dir> flutter test test/screenshots`. |
+| `7d93b71` | Interop: `android/test/interop` drives the real desktop engine (`desktop-v5/tests/interop/driver.ts`, bundled with esbuild) through a shared folder. Covers create, rename, concurrent edits giving an identical conflicted copy, trash/purge, and an encrypted remote. Both sides end in identical state. |
+
+- **Checks:** `cd android && flutter test` passes 152 tests with 7 skipped (the screenshot tests, which run only with `SCREENSHOTS_DIR` set); the interop tests run when `node` and `desktop-v5/node_modules` exist.
+- **Builds:** never run Gradle on the laptop: it ran out of memory and killed the session. Build on aingthepc-linux with `caf` and `./gradlew` under JDK 17; Flutter there picks Android Studio's Java 25. Installed apps are signed with this laptop's `~/.android/debug.keystore` (SHA-1 `49:39:85:…:E0:58`). For an APK that installs over them, mirror that keystore and pass `-Pandroid.injected.signing.*`; otherwise uninstalling erases the app's data.
+- **Google setup:** the Android OAuth client must be in the same Cloud project as the desktop client, because `drive.file` is per project. See `GOOGLE_DRIVE_SYNC.md` → Android.
+- **Not verified on a device:** real Google sign-in and Drive, the native PBKDF2 channel (only the Dart fallback runs in tests), whether a round started when the app goes to background finishes before Android freezes it, and the editor's behaviour on screen.
+- **Known gaps:**
+  - `patchNote` reads the row outside the write transaction, a few-millisecond window.
+  - Media files are never garbage-collected.
+  - `AppSettings` still has dead v4 sync fields.
+  - Saving an unlocked locked note runs the KDF once or twice (no key cache, unlike desktop).
+  - `sync-progress.test.ts` is not ported.
+
 ## Next
-- **Android:** audit, then port Sync v2 against `docs/v5/sync-v2-fixtures/`.
+- Try Android ↔ desktop sync on a real phone with a Google client in the shared project.
 
 ## Follow-up list (small)
 - **Main-process strings are English:** sync/Google error messages, file-dialog filter names, "Untitled" in exports (the app menu is translated now). The conflicted-copy title suffix is written into synced data, so translating it is a protocol decision.

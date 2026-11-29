@@ -1,6 +1,6 @@
 # CogNotez Sync v2: protocol spec (format 2)
 
-Status: draft for the desktop implementation (2026-10-13). Android stays on format 1 until it is ported against the same fixtures.
+Status: implemented by desktop v5 (TypeScript) and the Android app (Dart, `android/lib/sync/`, since 2026-11-29); both reproduce the fixtures in §11.
 
 ## 1. Goals
 
