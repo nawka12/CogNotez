@@ -36,6 +36,9 @@ function handleFrom(channel: string, fn: (sender: WebContents, ...args: unknown[
   })
 }
 
+/** Windows waiting for a final sync before they close; `app:quitNow` aborts the wait (see index.ts). */
+export const closeWaits = new Map<WebContents, AbortController>()
+
 /** Set by registerSyncIpc: local note changes schedule a sync round. */
 let onLocalChange: (() => void) | null = null
 
@@ -254,6 +257,7 @@ function registerDataIpc(store: Store, media: Media, backups: Backups): void {
   handleFrom('app:setMenu', (sender, items) => setAppMenu(sender, g.menuItems(items)))
   handleFrom('app:popup', (sender, items) => popupMenu(sender, g.menuItems(items)))
   handleFrom('app:replaceMisspelling', (sender, w) => sender.replaceMisspelling(g.word(w)))
+  handleFrom('app:quitNow', (sender) => closeWaits.get(sender)?.abort())
   handleFrom('app:addToDictionary', (sender, w) => void sender.session.addWordToSpellCheckerDictionary(g.word(w)))
 }
 

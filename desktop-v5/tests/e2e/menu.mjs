@@ -1,6 +1,7 @@
 // App-menu accelerators, F1 dialog and Find/Replace in the real Electron app, driven over CDP with real key events.
 // Usage (from desktop-v5/, after `npm run build`): TMPDIR=<short dir> node tests/e2e/menu.mjs
 // Own temp XDG_CONFIG_HOME, CDP port 9350; the app is killed at the end. Native menus can't be inspected over CDP:
+// Menu accelerators (Ctrl+N, F1) fire only while the window has OS focus: use no other window during the run.
 // Ctrl+N only works if the menu was sent and its accelerator fired, which is what the first check proves.
 import { resolve } from 'node:path'
 import { connectCdp, launch, sleep, until } from './cdp.mjs'

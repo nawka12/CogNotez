@@ -386,6 +386,8 @@
 
   "sync.on": "Sincronización activada",
   "sync.syncing": "Sincronizando…",
+  "sync.closing": "Sincronizando tus cambios…",
+  "sync.quitNow": "Salir ahora",
   "sync.syncingCount": "Sincronizando {done}/{total}",
   "sync.phase.upload": "Subiendo cambios: {done} de {total}",
   "sync.phase.apply": "Descargando cambios: {done} de {total}",

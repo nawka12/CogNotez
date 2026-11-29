@@ -56,9 +56,9 @@ export async function connectCdp(port) {
 }
 
 /** Spawns the packaged-out copy of the app with its own XDG dirs. */
-export function launch({ appDir, port, env }) {
+export function launch({ appDir, port, env, args = [] }) {
   const cfg = mkdtempSync(join(tmpdir(), `cogn-e2e-${port}-`))
-  const child = spawn(fileURLToPath(new URL('../../node_modules/.bin/electron', import.meta.url)), [appDir, `--remote-debugging-port=${port}`], {
+  const child = spawn(fileURLToPath(new URL('../../node_modules/.bin/electron', import.meta.url)), [appDir, `--remote-debugging-port=${port}`, ...args], {
     env: { ...process.env, XDG_CONFIG_HOME: cfg, ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
     detached: true

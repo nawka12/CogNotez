@@ -386,6 +386,8 @@
 
   "sync.on": "Sync on",
   "sync.syncing": "Syncing…",
+  "sync.closing": "Syncing your changes…",
+  "sync.quitNow": "Quit now",
   "sync.syncingCount": "Syncing {done}/{total}",
   "sync.phase.upload": "Uploading changes: {done} of {total}",
   "sync.phase.apply": "Downloading changes: {done} of {total}",

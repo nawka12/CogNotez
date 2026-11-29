@@ -82,6 +82,12 @@ export function createLocal(store: Store) {
       return rows.map((r) => toObject(String(r.id), deviceName)).filter((o): o is NoteRev => o !== null && !(o.locked && !o.cipher))
     },
 
+    /** Is anything waiting to be uploaded? Same test as dirty() plus pending purges, without building objects. */
+    hasPending: (): boolean =>
+      !!one(
+        'SELECT 1 AS x FROM notes n LEFT JOIN sync_state s ON s.id = n.id WHERE (s.base_rev IS NULL OR s.base_rev != n.rev) AND NOT (n.locked AND n.cipher IS NULL) LIMIT 1'
+      ) || !!one('SELECT 1 AS x FROM purged LIMIT 1'),
+
     purged: (): { id: string; rev: string }[] =>
       (db.prepare('SELECT id, rev FROM purged ORDER BY id').all() as Row[]).map((r) => ({ id: String(r.id), rev: String(r.rev) })),
 

@@ -255,6 +255,34 @@ export function createSyncService(deps: SyncDeps) {
       editTimer.unref?.()
     },
 
+    /**
+     * Before quitting: uploads what this device still holds back (an edit timer or a round in flight counts), at most
+     * `timeoutMs`. A round that outlives the wait is left running; quitting ends it. `onStart` runs only when a round will.
+     */
+    async beforeQuit(timeoutMs: number, abort?: AbortSignal, onStart?: () => void): Promise<'skipped' | 'synced' | 'failed' | 'timeout' | 'aborted'> {
+      if (!config() || needsPassphrase()) return 'skipped'
+      if (!editTimer && !running && !local.hasPending()) return 'skipped'
+      if (abort?.aborted) return 'aborted'
+      if (editTimer) clearTimeout(editTimer)
+      editTimer = null
+      onStart?.()
+      const round = run(true).then(
+        () => (state === 'error' ? ('failed' as const) : ('synced' as const)),
+        () => 'failed' as const
+      )
+      return new Promise((resolve) => {
+        const end = (r: Awaited<typeof round> | 'timeout' | 'aborted'): void => {
+          clearTimeout(timer)
+          abort?.removeEventListener('abort', onAbort)
+          resolve(r)
+        }
+        const onAbort = (): void => end('aborted')
+        const timer = setTimeout(() => end('timeout'), timeoutMs)
+        abort?.addEventListener('abort', onAbort)
+        void round.then(end)
+      })
+    },
+
     async setup(s: SyncSetup): Promise<SyncStatus | null> {
       const passphrase = s.passphrase === undefined ? undefined : validPassphrase(s.passphrase)
       let t: Transport

@@ -9,7 +9,7 @@ import { applyPendingRestore, createBackups, stamp } from './backup'
 import { isVisible, parseWindowState } from './bounds'
 import { createImporter } from './import'
 import { readV4LocalStorage } from './import/v4-electron'
-import { pickGoogleClientFile, pickSyncFolder, registerGoogleIpc, registerIpc, registerSyncIpc, registerUpdatesIpc } from './ipc'
+import { closeWaits, pickGoogleClientFile, pickSyncFolder, registerGoogleIpc, registerIpc, registerSyncIpc, registerUpdatesIpc } from './ipc'
 import { log } from './log'
 import { createMedia, MEDIA_SCHEME } from './media'
 import type { Media } from './media'
@@ -23,6 +23,7 @@ import { createDriveTransport } from './sync/drive'
 import { createFolderTransport } from './sync/folder'
 import { createGoogleAuth } from './sync/google-auth'
 import { createSyncService } from './sync/service'
+import type { SyncService } from './sync/service'
 import type { Store } from './store/notes'
 
 const SMOKE = process.env['COGNOTEZ_SMOKE'] === '1'
@@ -64,7 +65,7 @@ function savedBounds(store: Store): ReturnType<typeof parseWindowState> {
   return w && isVisible(w, screen.getAllDisplays().map((d) => d.workArea)) ? w : null
 }
 
-function createWindow(store: Store): void {
+function createWindow(store: Store, sync: SyncService): void {
   const saved = savedBounds(store)
   const win = new BrowserWindow({
     width: 1100,
@@ -88,7 +89,7 @@ function createWindow(store: Store): void {
       log.warn('could not save window bounds:', String(e))
     }
   })
-  flushBeforeClose(win)
+  flushBeforeClose(win, sync)
   // Surface renderer warnings/errors (CSP violations included) in the main log.
   win.webContents.on('console-message', (e) => {
     if (e.level === 'warning' || e.level === 'error') log.warn('renderer:', e.message)
@@ -108,17 +109,35 @@ function createWindow(store: Store): void {
   else void win.loadFile(indexHtml)
 }
 
-/** Lets the renderer save pending edits before the window goes away (gives up after 2 s). */
-function flushBeforeClose(win: BrowserWindow): void {
+/** How long closing waits for the last sync round. */
+const SYNC_BEFORE_QUIT = 10_000
+
+/**
+ * Lets the renderer save pending edits before the window goes away (gives up after 2 s), then runs one last sync
+ * round if this device has unsynced changes (gives up after 10 s, or when the overlay's "Quit now" is pressed).
+ */
+function flushBeforeClose(win: BrowserWindow, sync: SyncService): void {
   let closing = false
   win.on('close', (e) => {
+    e.preventDefault() // also a second close (Ctrl+Q again) while waiting
     if (closing) return
-    e.preventDefault()
     closing = true
+    const contents = win.webContents
     const finish = (): void => {
       ipcMain.removeListener('app:flushed', onFlushed)
       clearTimeout(timer)
-      if (!win.isDestroyed()) win.destroy()
+      const wait = new AbortController()
+      closeWaits.set(contents, wait)
+      void sync
+        .beforeQuit(SYNC_BEFORE_QUIT, wait.signal, () => {
+          if (!contents.isDestroyed()) contents.send('app:closing', { syncing: true })
+        })
+        .then((outcome) => log.info(`sync before quit: ${outcome}`))
+        .catch((err: unknown) => log.warn('sync before quit failed:', String(err)))
+        .finally(() => {
+          closeWaits.delete(contents)
+          if (!win.isDestroyed()) win.destroy()
+        })
     }
     const onFlushed = (ev: IpcMainEvent): void => {
       if (ev.sender === win.webContents) finish()
@@ -337,13 +356,13 @@ void app.whenReady().then(async () => {
   })
   registerUpdatesIpc(updates)
   updates.start()
-  createWindow(store)
+  createWindow(store, sync)
   // Only arms timers: the first round runs STARTUP_DELAY after launch, never before the window (sync-v2.md §7).
   sync.start()
   backups.autoIfDue().catch((e: unknown) => log.warn('automatic backup failed:', String(e)))
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow(store)
+    if (BrowserWindow.getAllWindows().length === 0) createWindow(store, sync)
   })
   app.on('will-quit', () => {
     ai.claude.cancelLogin() // a sign-in waiting for the browser must not outlive the app

@@ -381,6 +381,8 @@
 
   "sync.on": "Sinkronisasi aktif",
   "sync.syncing": "Menyinkronkan…",
+  "sync.closing": "Menyinkronkan perubahan Anda…",
+  "sync.quitNow": "Keluar sekarang",
   "sync.syncingCount": "Menyinkronkan {done}/{total}",
   "sync.phase.upload": "Mengunggah perubahan: {done} dari {total}",
   "sync.phase.apply": "Mengunduh perubahan: {done} dari {total}",

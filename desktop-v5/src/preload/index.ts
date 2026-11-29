@@ -56,7 +56,8 @@ const api: Api = {
     setMenu: (items) => call('app:setMenu', items),
     popup: (items) => call('app:popup', items),
     replaceMisspelling: (word) => call('app:replaceMisspelling', word),
-    addToDictionary: (word) => call('app:addToDictionary', word)
+    addToDictionary: (word) => call('app:addToDictionary', word),
+    quitNow: () => call('app:quitNow')
   },
   updates: {
     status: () => call('updates:status'),
@@ -135,6 +136,13 @@ const api: Api = {
     ipcRenderer.on('app:flush', listener)
     return () => {
       ipcRenderer.removeListener('app:flush', listener)
+    }
+  },
+  onClosing(cb) {
+    const listener = (_e: unknown, payload: { syncing: boolean }): void => cb(payload)
+    ipcRenderer.on('app:closing', listener)
+    return () => {
+      ipcRenderer.removeListener('app:closing', listener)
     }
   },
   onMenuCommand(cb) {

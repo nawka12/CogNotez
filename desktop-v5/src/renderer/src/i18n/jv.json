@@ -381,6 +381,8 @@
 
   "sync.on": "Sinkronisasi aktif",
   "sync.syncing": "Lagi sinkronisasi…",
+  "sync.closing": "Lagi sinkronisasi owah-owahanmu…",
+  "sync.quitNow": "Metu saiki",
   "sync.syncingCount": "Lagi sinkronisasi {done}/{total}",
   "sync.phase.upload": "Ngunggah owah-owahan: {done} saka {total}",
   "sync.phase.apply": "Ngundhuh owah-owahan: {done} saka {total}",

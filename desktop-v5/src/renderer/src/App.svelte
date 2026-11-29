@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import Companion from './components/Companion.svelte'
+  import ClosingDialog from './components/ClosingDialog.svelte'
   import Confirm from './components/Confirm.svelte'
   import EmptyState from './components/EmptyState.svelte'
   import Icon from './components/Icon.svelte'
@@ -115,6 +116,7 @@
 </div>
 <Palette />
 <Confirm />
+<ClosingDialog />
 <Prompt />
 <PasswordDialog />
 <ImportSummary />

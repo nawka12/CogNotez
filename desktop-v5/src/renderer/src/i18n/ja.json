@@ -381,6 +381,8 @@
 
   "sync.on": "同期オン",
   "sync.syncing": "同期中…",
+  "sync.closing": "変更を同期しています…",
+  "sync.quitNow": "今すぐ終了",
   "sync.syncingCount": "同期中 {done}/{total}",
   "sync.phase.upload": "変更をアップロード中: {done}/{total}",
   "sync.phase.apply": "変更をダウンロード中: {done}/{total}",

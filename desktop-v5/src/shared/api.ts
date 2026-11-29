@@ -363,6 +363,8 @@ export interface Api {
     /** Replaces the misspelled word under the last right-click. */
     replaceMisspelling(word: string): Promise<void>
     addToDictionary(word: string): Promise<void>
+    /** While the window waits for a final sync before closing: stop waiting and close now. */
+    quitNow(): Promise<void>
   }
   /** GitHub Releases via electron-updater. Nothing downloads without download(). */
   updates: {
@@ -425,6 +427,8 @@ export interface Api {
   onLocksChanged(cb: (e: NotesChanged) => void): () => void
   /** Main calls this before the window closes; resolve once pending edits are saved (2 s limit). */
   onFlushRequest(cb: () => Promise<void>): () => void
+  /** The window is closing and waits for a final sync; `app.quitNow()` skips the wait. */
+  onClosing(cb: (e: { syncing: boolean }) => void): () => void
   /** An application-menu item with an `id` was clicked. */
   onMenuCommand(cb: (id: string) => void): () => void
   /** The user right-clicked; the renderer decides whether to `app.popup` a menu. */

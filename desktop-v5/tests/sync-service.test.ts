@@ -8,6 +8,8 @@ import { createMedia } from '../src/main/media'
 import { openDb } from '../src/main/store/db'
 import { createStore } from '../src/main/store/notes'
 import { createFolderTransport } from '../src/main/sync/folder'
+import { MemoryRemote, memoryTransport } from '../src/main/sync/memory'
+import type { Hooks } from '../src/main/sync/memory'
 import { createSyncService } from '../src/main/sync/service'
 
 const dirs: string[] = []
@@ -15,7 +17,7 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
 
-function service(folder: string, hooks: { statuses?: SyncStatus[]; lines?: string[] } = {}) {
+function service(folder: string, hooks: { statuses?: SyncStatus[]; lines?: string[] } = {}, transport?: () => ReturnType<typeof createFolderTransport>) {
   const dir = mkdtempSync(join(tmpdir(), 'cognotez-svc-'))
   dirs.push(dir)
   const db = openDb(':memory:')
@@ -25,7 +27,7 @@ function service(folder: string, hooks: { statuses?: SyncStatus[]; lines?: strin
   }
   const sync = createSyncService({
     store, media: createMedia(dir, db), secrets: { get: noKeychain, set: noKeychain, delete: noKeychain },
-    transports: { folder: createFolderTransport }, pickFolder: async () => folder, hostname: () => 'host',
+    transports: { folder: transport ?? createFolderTransport }, pickFolder: async () => folder, hostname: () => 'host',
     onStatus: (st) => void hooks.statuses?.push(st), onNotesChanged: () => undefined, info: (m) => void hooks.lines?.push(m)
   })
   return { store, sync }
@@ -100,6 +102,67 @@ describe('switching an existing plaintext location to encryption', () => {
     expect(objects.length).toBe(1)
     expect(objects.every((n) => n.endsWith('.bin'))).toBe(true)
     for (const n of objects) expect(readFileSync(join(folder, 'objects', n)).includes('zebracorn')).toBe(false)
+    a.sync.stop()
+  })
+})
+
+describe('sync before quit', () => {
+  /** A device on a shared in-memory remote; `hooks.before` can hang or fail the transport. */
+  async function configured() {
+    const remote = new MemoryRemote()
+    const hooks: Hooks = {}
+    const a = service('memory', {}, () => memoryTransport(remote, hooks))
+    const note = a.store.notes.create({ title: 'first', body: 'one' })
+    await a.sync.setup({ transport: 'folder' })
+    await a.sync.now()
+    return { ...a, remote, hooks, note }
+  }
+
+  it('skips when sync is off or nothing is waiting to be uploaded', async () => {
+    expect(await service('x').sync.beforeQuit(1000)).toBe('skipped')
+    const a = await configured()
+    expect(await a.sync.beforeQuit(1000)).toBe('skipped')
+    a.sync.stop()
+  })
+
+  it('uploads a local edit before quitting, also while the edit timer is still armed', async () => {
+    const a = await configured()
+    const writes = a.remote.writes
+    a.store.notes.save({ id: a.note.id, body: 'edited just before quitting' })
+    a.sync.noteChanged()
+    expect(await a.sync.beforeQuit(5000)).toBe('synced')
+    expect(a.remote.writes).toBeGreaterThan(writes)
+    expect(await a.sync.beforeQuit(1000)).toBe('skipped') // the timer is gone and nothing is left
+
+    // A second device receives the edit.
+    const b = service('memory', {}, () => memoryTransport(a.remote))
+    await b.sync.setup({ transport: 'folder' })
+    await b.sync.now()
+    expect(b.store.notes.list({ kind: 'all' }).map((n) => n.title)).toEqual(['first'])
+    expect(b.store.notes.get(a.note.id).body).toBe('edited just before quitting')
+    a.sync.stop()
+    b.sync.stop()
+  })
+
+  it('reports a failed round', async () => {
+    const a = await configured()
+    a.store.notes.save({ id: a.note.id, body: 'two' })
+    a.hooks.before = () => {
+      throw new Error('offline')
+    }
+    expect(await a.sync.beforeQuit(5000)).toBe('failed')
+    a.sync.stop()
+  })
+
+  it('stops waiting after the timeout or when aborted, and leaves no timer behind', async () => {
+    const a = await configured()
+    a.store.notes.save({ id: a.note.id, body: 'stuck' })
+    a.hooks.before = () => new Promise(() => undefined) // the transport hangs
+    expect(await a.sync.beforeQuit(30)).toBe('timeout')
+    const c = new AbortController()
+    setTimeout(() => c.abort(), 10)
+    expect(await a.sync.beforeQuit(60_000, c.signal)).toBe('aborted')
+    expect(await a.sync.beforeQuit(60_000, c.signal)).toBe('aborted') // already aborted: no wait at all
     a.sync.stop()
   })
 })
