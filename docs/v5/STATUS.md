@@ -65,6 +65,13 @@ From a v4 ↔ v5 gap review; each milestone has an e2e script under `tests/e2e/`
 
 **v4 gaps still open** (smaller): AI generate from a prompt, regenerate an answer, Ask AI about a selection (chat always gets the whole note), per-action AI shortcuts, copy note to clipboard, resizable sidebar, clear all AI conversations, SearXNG max results, auto-sync / sync-on-startup toggles, encryption choice after setup, a filtered/sorted search list in the sidebar (search is palette-only, 30 hits). Creating an empty tag doesn't fit v5's model (tags exist only on notes).
 
+## v4 → v5 migration (2026-11-29, for 5.0.0)
+- v5 updates installed v4 apps in place (same appId and GitHub feed; 5.0.0 is the first stable v5, so v4's updater offers it).
+- First launch with no v5 notes imports the v4 profile automatically (summary dialog, no clicks); with any v5 note (live or trashed) it never auto-imports and the manual offer stays.
+- Carried over: notes, tags, media, locked notes, AI conversations and settings, custom templates, theme, language, and v4's own Google OAuth client file (`google-drive-credentials.json`; tokens are not copied, the user reconnects once). If v4 synced, the summary offers Settings → Sync (Sync v2 needs a new setup).
+- Two migrated devices syncing to one remote end with the same notes, no duplicates or conflicted copies (`tests/import-v4.test.ts`). Dry run on the real v4 profile: 162 notes, 10 tags, 21 media, 9 locked, 0 warnings. `tests/e2e/migrate.mjs`.
+- Known cost: desktop ↔ Android sync stops until Android speaks Sync v2.
+
 ## Acceptance run on the packaged AppImage (2026-10-13)
 On scratch copies of the real data, launched like a user (sandbox on, no `--no-sandbox`):
 - **Upgrade of the existing v5 DB (schema 1 → 2):** 162 notes, 9 locked, 2 pinned, 10 tags, 21 media, identical id/title set, search and media intact. A pre-migration copy now lands in Backups first.
@@ -75,7 +82,7 @@ On scratch copies of the real data, launched like a user (sandbox on, no `--no-s
 ## Needs the user (before a public release)
 - Register the Google OAuth client and add `MAIN_VITE_GOOGLE_CLIENT_ID/SECRET` as GitHub secrets (steps in `RELEASING.md`). Until then users import their own client JSON.
 - Optional signing secrets (Windows, macOS + notarization).
-- Decide when to publish the first non-prerelease v5: it auto-updates v4 desktop users, and their desktop↔Android sync stops until Android speaks Sync v2.
+- ~~Decide when to publish the first non-prerelease v5~~: 5.0.0 released 2026-11-29.
 
 ## Next
 - **Android:** audit, then port Sync v2 against `docs/v5/sync-v2-fixtures/`.
