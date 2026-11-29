@@ -1,7 +1,7 @@
 // Electron-free validators and policy helpers. Every guard returns the cleaned value or throws;
 // throwing is the single error convention (the renderer sees a rejected promise).
 import { SECRET_NAMES } from '../shared/api'
-import type { ListFilter, NoteInput, NotePatch, SecretName } from '../shared/api'
+import type { ListFilter, MenuItemSpec, MenuRole, NoteInput, NotePatch, SecretName } from '../shared/api'
 
 export const LIMITS = {
   title: 1_000,
@@ -143,6 +143,60 @@ export function secretValue(v: unknown): string {
   const s = string(v, 'value', LIMITS.secret)
   if (!s) fail('value must not be empty')
   return s
+}
+
+// ---- menus ---------------------------------------------------------------------------------
+
+const MENU_ROLES: readonly MenuRole[] = ['undo', 'redo', 'cut', 'copy', 'paste', 'selectAll', 'zoomIn', 'zoomOut', 'resetZoom', 'togglefullscreen', 'toggleDevTools', 'quit']
+const MENU_KEYS = ['id', 'label', 'role', 'accelerator', 'enabled', 'type', 'submenu'] as const
+const MENU_ID_RE = /^[a-z0-9:._-]{1,64}$/
+const ACCELERATOR_RE = /^[A-Za-z0-9+,=-]+$/
+const MENU_MAX_ITEMS = 80
+const MENU_MAX_DEPTH = 3
+const MENU_TEXT_MAX = 200
+
+/** A menu template, checked to the last field: main renders it natively and sends clicks back by `id`. */
+export function menuItems(v: unknown, depth = 1): MenuItemSpec[] {
+  if (!Array.isArray(v)) fail('menu must be an array')
+  if (depth > MENU_MAX_DEPTH) fail(`menu is nested too deeply (max ${MENU_MAX_DEPTH})`)
+  if (v.length > MENU_MAX_ITEMS) fail(`menu has too many items (max ${MENU_MAX_ITEMS})`)
+  return v.map((raw): MenuItemSpec => {
+    const o = plainObject(raw, 'menu item', MENU_KEYS)
+    const item: MenuItemSpec = {}
+    if (o.id !== undefined) {
+      if (typeof o.id !== 'string' || !MENU_ID_RE.test(o.id)) fail('menu item id has an invalid format')
+      item.id = o.id
+    }
+    if (o.label !== undefined) {
+      item.label = string(o.label, 'menu item label', MENU_TEXT_MAX)
+      if (CONTROL_RE.test(item.label)) fail('menu item label has control characters')
+    }
+    if (o.role !== undefined) {
+      if (!(MENU_ROLES as readonly unknown[]).includes(o.role)) fail('menu item role is unknown')
+      item.role = o.role as MenuRole
+    }
+    if (o.accelerator !== undefined) {
+      item.accelerator = string(o.accelerator, 'menu item accelerator', 40)
+      if (!ACCELERATOR_RE.test(item.accelerator)) fail('menu item accelerator is malformed')
+    }
+    if (o.enabled !== undefined) {
+      if (typeof o.enabled !== 'boolean') fail('menu item enabled must be a boolean')
+      item.enabled = o.enabled
+    }
+    if (o.type !== undefined) {
+      if (o.type !== 'separator') fail('menu item type can only be "separator"')
+      item.type = 'separator'
+    } else if (item.label === undefined && item.role === undefined) fail('menu item needs a label or a role')
+    if (o.submenu !== undefined) item.submenu = menuItems(o.submenu, depth + 1)
+    return item
+  })
+}
+
+/** A word to replace or add to the dictionary. */
+export function word(v: unknown): string {
+  const w = string(v, 'word', MENU_TEXT_MAX)
+  if (!w.trim() || CONTROL_RE.test(w)) fail('word is malformed')
+  return w
 }
 
 // ---- policy -------------------------------------------------------------------------------

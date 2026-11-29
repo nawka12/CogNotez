@@ -265,6 +265,28 @@ export interface NotesChanged {
   ids: string[]
 }
 
+export type MenuRole = 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'selectAll' | 'zoomIn' | 'zoomOut' | 'resetZoom' | 'togglefullscreen' | 'toggleDevTools' | 'quit'
+/** The renderer owns menu contents (it has the strings and state); main validates and renders them natively. */
+export interface MenuItemSpec {
+  /** Command id: a click on an application-menu item arrives as `onMenuCommand`; for `popup` it is the resolved value. */
+  id?: string
+  label?: string
+  role?: MenuRole
+  /** Electron accelerator syntax, e.g. 'CmdOrCtrl+Shift+M' or 'F1'. */
+  accelerator?: string
+  enabled?: boolean
+  type?: 'separator'
+  submenu?: MenuItemSpec[]
+}
+/** What main knows about a right-click (the renderer adds which element was under the cursor). */
+export interface ContextMenuParams {
+  isEditable: boolean
+  selectionText: string
+  misspelledWord: string
+  suggestions: string[]
+  editFlags: { canCut: boolean; canCopy: boolean; canPaste: boolean; canSelectAll: boolean }
+}
+
 /** Every method returns a promise that rejects on invalid input or a forbidden sender. */
 export interface Api {
   notes: {
@@ -326,7 +348,16 @@ export interface Api {
     /** Writes every note as Markdown, plus media, into a folder the user picks. */
     allMarkdown(): Promise<string | null>
   }
-  app: { info(): Promise<AppInfo> }
+  app: {
+    info(): Promise<AppInfo>
+    /** Replaces the application menu. Until this is called Electron's default menu stays. */
+    setMenu(items: MenuItemSpec[]): Promise<void>
+    /** Shows a context menu at the cursor; resolves the clicked item's id, or null when dismissed (or for a role item). */
+    popup(items: MenuItemSpec[]): Promise<string | null>
+    /** Replaces the misspelled word under the last right-click. */
+    replaceMisspelling(word: string): Promise<void>
+    addToDictionary(word: string): Promise<void>
+  }
   /** GitHub Releases via electron-updater. Nothing downloads without download(). */
   updates: {
     status(): Promise<UpdateStatus>
@@ -388,4 +419,8 @@ export interface Api {
   onLocksChanged(cb: (e: NotesChanged) => void): () => void
   /** Main calls this before the window closes; resolve once pending edits are saved (2 s limit). */
   onFlushRequest(cb: () => Promise<void>): () => void
+  /** An application-menu item with an `id` was clicked. */
+  onMenuCommand(cb: (id: string) => void): () => void
+  /** The user right-clicked; the renderer decides whether to `app.popup` a menu. */
+  onContextMenu(cb: (p: ContextMenuParams) => void): () => void
 }

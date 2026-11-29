@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { AiEvent, Api, NotesChanged, SyncStatus, UpdateStatus } from '../shared/api'
+import type { AiEvent, Api, ContextMenuParams, NotesChanged, SyncStatus, UpdateStatus } from '../shared/api'
 
 const call = <T>(channel: string, ...args: unknown[]): Promise<T> => ipcRenderer.invoke(channel, ...args) as Promise<T>
 
@@ -47,7 +47,13 @@ const api: Api = {
     note: (id, format) => call('exporter:note', id, format),
     allMarkdown: () => call('exporter:allMarkdown')
   },
-  app: { info: () => call('app:info') },
+  app: {
+    info: () => call('app:info'),
+    setMenu: (items) => call('app:setMenu', items),
+    popup: (items) => call('app:popup', items),
+    replaceMisspelling: (word) => call('app:replaceMisspelling', word),
+    addToDictionary: (word) => call('app:addToDictionary', word)
+  },
   updates: {
     status: () => call('updates:status'),
     check: () => call('updates:check'),
@@ -125,6 +131,20 @@ const api: Api = {
     ipcRenderer.on('app:flush', listener)
     return () => {
       ipcRenderer.removeListener('app:flush', listener)
+    }
+  },
+  onMenuCommand(cb) {
+    const listener = (_e: unknown, id: string): void => cb(id)
+    ipcRenderer.on('menu:command', listener)
+    return () => {
+      ipcRenderer.removeListener('menu:command', listener)
+    }
+  },
+  onContextMenu(cb) {
+    const listener = (_e: unknown, payload: ContextMenuParams): void => cb(payload)
+    ipcRenderer.on('app:context-menu', listener)
+    return () => {
+      ipcRenderer.removeListener('app:context-menu', listener)
     }
   },
   onNotesChanged(cb) {

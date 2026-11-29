@@ -41,8 +41,9 @@ class Ui {
   filter = $state.raw<UiFilter>({ kind: 'all' })
   sideOpen = $state(false)
   paletteOpen = $state(false)
+  shortcutsOpen = $state(false)
   /** Which sub-list the palette opens on (set just before opening it). */
-  paletteSub = $state<'models' | 'edits' | null>(null)
+  paletteSub = $state<'templates' | 'models' | 'edits' | null>(null)
   /** Tags the Companion suggested, waiting for the user's pick. */
   tagSuggest = $state.raw<{ docId: string; title: string; tags: string[] } | null>(null)
   now = $state(Date.now())

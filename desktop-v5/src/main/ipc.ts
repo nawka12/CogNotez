@@ -10,6 +10,7 @@ import * as g from './guards'
 import type { Importer } from './import'
 import { IMPORT_EXTENSIONS, importMarkdownFiles } from './import/files'
 import { log } from './log'
+import { popupMenu, setAppMenu } from './menu'
 import type { Media } from './media'
 import { fraunces, htmlToPdf } from './pdf'
 import { assertSender } from './security'
@@ -240,6 +241,10 @@ function registerDataIpc(store: Store, media: Media, backups: Backups): void {
   })
 
   handle('app:info', (): AppInfo => ({ version: app.getVersion(), electron: process.versions.electron, userData: app.getPath('userData') }))
+  handleFrom('app:setMenu', (sender, items) => setAppMenu(sender, g.menuItems(items)))
+  handleFrom('app:popup', (sender, items) => popupMenu(sender, g.menuItems(items)))
+  handleFrom('app:replaceMisspelling', (sender, w) => sender.replaceMisspelling(g.word(w)))
+  handleFrom('app:addToDictionary', (sender, w) => void sender.session.addWordToSpellCheckerDictionary(g.word(w)))
 }
 
 // ---- Sync ------------------------------------------------------------------------------------

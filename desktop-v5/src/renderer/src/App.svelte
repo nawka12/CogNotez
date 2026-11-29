@@ -10,16 +10,19 @@
   import PasswordDialog from './components/PasswordDialog.svelte'
   import Prompt from './components/Prompt.svelte'
   import Settings from './components/Settings.svelte'
+  import ShortcutDialog from './components/ShortcutDialog.svelte'
   import Sidebar from './components/Sidebar.svelte'
   import Sprite from './components/Sprite.svelte'
   import StatusBar from './components/StatusBar.svelte'
   import TagSuggest from './components/TagSuggest.svelte'
   import Tabs from './components/Tabs.svelte'
   import Toast from './components/Toast.svelte'
-  import { t } from './i18n'
+  import { locale, t } from './i18n'
   import { notesChanged } from './state/actions'
   import { ai, loadAiConfig, setCompanionOpen, startAiEvents, toggleCompanion } from './state/ai.svelte'
   import './state/aiedit.svelte'
+  import { appMenu, runCommand } from './state/commands'
+  import { startContextMenu } from './state/contextMenu'
   import { refresh } from './state/library.svelte'
   import { restoreSession, trackSession } from './state/session.svelte'
   import { startSyncStatus } from './state/sync.svelte'
@@ -46,6 +49,12 @@
     }
   }
 
+  // The application menu is built in the active language, so it is sent again when that changes.
+  $effect(() => {
+    void locale.lang
+    window.api.app.setMenu(appMenu()).catch((e) => console.error('app menu:', String(e)))
+  })
+
   onMount(() => {
     window.api.settings
       .get('ui.theme')
@@ -61,6 +70,8 @@
     const offChanged = window.api.onNotesChanged(({ ids }) => notesChanged(ids))
     const offLocks = window.api.onLocksChanged(({ ids }) => sealOpen(ids))
     const offFlush = window.api.onFlushRequest(flushAll)
+    const offMenu = window.api.onMenuCommand(runCommand)
+    const offContext = startContextMenu()
     const onBlur = (): void => void flushAll()
     const tick = setInterval(() => (ui.now = Date.now()), 30_000)
     window.addEventListener('blur', onBlur)
@@ -70,6 +81,8 @@
       offChanged()
       offLocks()
       offFlush()
+      offMenu()
+      offContext()
       offAi()
       offSync()
       offUpdates()
@@ -105,6 +118,7 @@
 <Prompt />
 <PasswordDialog />
 <ImportSummary />
+<ShortcutDialog />
 <TagSuggest />
 
 <style>

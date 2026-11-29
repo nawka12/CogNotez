@@ -6,7 +6,7 @@
   import { filterItems } from '../lib/palette'
   import { ai, loadModels, modelKey, modelLabel, setModel, toggleCompanion } from '../state/ai.svelte'
   import { aiReady, askEdit, suggestTags } from '../state/aiedit.svelte'
-  import { askClearHistory, runQuick } from '../state/companion.svelte'
+  import { askClearHistory, summarizeNote } from '../state/companion.svelte'
   import { askPassword, askRemoveLock, createNote, lockNow, togglePin, trashNote } from '../state/actions'
   import { backupNow, exportAll, exportNote, importFiles, openSettings } from '../state/data'
   import { importFromFile, importFromV4 } from '../state/importer.svelte'
@@ -72,7 +72,7 @@
       a('conflicts', t('palette.showConflicts'), () => (ui.filter = { kind: 'conflicts' })),
       a('trash', t('palette.openTrash'), () => (ui.filter = { kind: 'trash' })),
       a('settings', t('palette.settings'), openSettings),
-      { ...a('from-template', t('palette.newFromTemplate'), openTemplates), keep: true },
+      { ...a('from-template', t('palette.newFromTemplate'), () => openSub('templates')), keep: true },
       ...(live ? [a('save-template', t('palette.saveAsTemplate'), () => askTemplateName(live))] : []),
       ...(doc && !doc.note.locked
         ? [
@@ -101,7 +101,7 @@
       ...(aiReady(live) ? editItems().map((it) => ({ ...it, group: t('palette.companion') })) : []),
       ...(aiReady(live)
         ? [
-            a('ai-summarize', t('palette.summarize'), () => summarize(live), 'palette.companion'),
+            a('ai-summarize', t('palette.summarize'), () => summarizeNote(live), 'palette.companion'),
             a('ai-tags', t('palette.suggestTags'), () => void suggestTags(), 'palette.companion'),
             a('ai-clear', t('palette.clearHistory'), () => askClearHistory(live.id), 'palette.companion')
           ]
@@ -119,21 +119,12 @@
     )
   }
 
-  function openTemplates(): void {
-    openSub('templates')
-    void loadTemplates()
-  }
-
   function openSub(name: 'templates' | 'models' | 'edits'): void {
     sub = name
     query = ''
+    if (name === 'templates') void loadTemplates()
     if (name === 'models') loadModels().catch((e) => showToast(t('ai.modelsFailed', { message: errorText(e) })))
     void tick().then(() => input.focus())
-  }
-
-  function summarize(doc: Doc): void {
-    if (!ai.open) toggleCompanion()
-    void runQuick(doc, 'summarize')
   }
 
   /** The inline edit actions; also the Mod-Shift-E menu. */

@@ -93,6 +93,17 @@ function createWindow(store: Store): void {
   win.webContents.on('console-message', (e) => {
     if (e.level === 'warning' || e.level === 'error') log.warn('renderer:', e.message)
   })
+  // Main knows the spelling suggestions; the renderer knows what was under the cursor and builds the menu.
+  win.webContents.on('context-menu', (_e, p) => {
+    const { canCut, canCopy, canPaste, canSelectAll } = p.editFlags
+    win.webContents.send('app:context-menu', {
+      isEditable: p.isEditable,
+      selectionText: p.selectionText,
+      misspelledWord: p.misspelledWord,
+      suggestions: p.dictionarySuggestions,
+      editFlags: { canCut, canCopy, canPaste, canSelectAll }
+    })
+  })
   if (devUrl) void win.loadURL(devUrl)
   else void win.loadFile(indexHtml)
 }

@@ -1,7 +1,7 @@
 // The drawer's conversation: the stored thread of the current note, one live chat, and the unsaved summaries.
 import type { AiEvent, AiMessage } from '../../../shared/api'
 import { t } from '../i18n'
-import { abortRun, runAi } from './ai.svelte'
+import { abortRun, ai, runAi, toggleCompanion } from './ai.svelte'
 import { dispatchTo, tabs } from './tabs.svelte'
 import type { Doc } from './tabs.svelte'
 import { errorText, showToast, ui } from './ui.svelte'
@@ -120,6 +120,12 @@ export async function runQuick(doc: Doc, kind: QuickResult['kind']): Promise<voi
     item.running = false
     item.error = errorText(e)
   }
+}
+
+/** The palette's and the menu's "Summarize": opens the drawer, then summarizes. */
+export function summarizeNote(doc: Doc): void {
+  if (!ai.open) toggleCompanion()
+  void runQuick(doc, 'summarize')
 }
 
 export function stopQuick(item: QuickResult): void {

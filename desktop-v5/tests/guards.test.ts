@@ -72,6 +72,29 @@ describe('validators', () => {
     expect(() => g.secretValue(5)).toThrow()
     expect(g.secretValue('sk-abc')).toBe('sk-abc')
   })
+
+  it('menu templates: only known keys, roles, ids and accelerators; bounded size and depth', () => {
+    const ok = [
+      { label: 'File', submenu: [{ id: 'file.new', label: 'New', accelerator: 'CmdOrCtrl+N' }, { type: 'separator' }, { role: 'quit', label: 'Quit' }] },
+      { id: 'a', label: 'Off', enabled: false, accelerator: 'F1' }
+    ]
+    expect(g.menuItems(ok)).toEqual(ok)
+    const bad: unknown[] = [
+      'x', null, {}, [{ label: 'x', click: 'evil' }], [{ label: 'x', icon: 'p' }], [{ role: 'reload' }], [{ role: 'about' }],
+      [{ type: 'checkbox', label: 'x' }], [{ type: 'submenu', label: 'x' }], [{ id: 'Bad Id', label: 'x' }], [{ id: 'a'.repeat(65), label: 'x' }],
+      [{ label: 'x'.repeat(201) }], [{ label: 'a\nb' }], [{ label: 5 }], [{ label: 'x', enabled: 'no' }],
+      [{ label: 'x', accelerator: 'Ctrl+<' }], [{ label: 'x', accelerator: 'F'.repeat(41) }], [{ label: 'x', submenu: 'no' }],
+      new Array(81).fill({ type: 'separator' }), [{ label: 'a', submenu: [{ label: 'b', submenu: [{ label: 'c', submenu: [{ label: 'd' }] }] }] }]
+    ]
+    for (const b of bad) expect(() => g.menuItems(b), JSON.stringify(b)).toThrow(/invalid argument/)
+    expect(g.menuItems(new Array(80).fill({ type: 'separator' }))).toHaveLength(80)
+    expect(g.menuItems([{ label: 'a', submenu: [{ label: 'b', submenu: [{ label: 'c' }] }] }])).toHaveLength(1)
+  })
+
+  it('menu words are bounded, non-empty, control-free strings', () => {
+    expect(g.word('naïve')).toBe('naïve')
+    for (const bad of ['', '  ', 'a\u0000b', 'x'.repeat(201), 5, null]) expect(() => g.word(bad)).toThrow(/invalid argument/)
+  })
 })
 
 describe('sender check and navigation policy', () => {

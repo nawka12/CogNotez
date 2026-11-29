@@ -3,9 +3,10 @@ import { EditorView, drawSelection, keymap, placeholder } from '@codemirror/view
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
-import { search, searchKeymap } from '@codemirror/search'
+import { openSearchPanel, search, searchKeymap } from '@codemirror/search'
 import { tags as t } from '@lezer/highlight'
 import { t as tr } from '../i18n'
+import type { Key } from '../i18n'
 import { prefs } from '../state/prefs.svelte'
 import { aiEditExtensions } from './aiEdit'
 import { livePreview } from './livePreview'
@@ -83,7 +84,40 @@ const theme = EditorView.theme({
 export const readOnly = new Compartment()
 export const readOnlyOn = [EditorState.readOnly.of(true), EditorView.editable.of(false)]
 
+/** CodeMirror's own search-panel phrases. Getters, so the panel reads the language chosen by the time it opens. */
+const PHRASES: Record<string, Key> = {
+  Find: 'find.find',
+  Replace: 'find.replace',
+  next: 'find.next',
+  previous: 'find.previous',
+  all: 'find.all',
+  'match case': 'find.matchCase',
+  regexp: 'find.regexp',
+  'by word': 'find.byWord',
+  replace: 'find.replaceOne',
+  'replace all': 'find.replaceAll',
+  close: 'find.close',
+  'Go to line': 'find.goToLine',
+  go: 'find.go',
+  'replaced match on line $': 'find.replacedOne',
+  'replaced $ matches': 'find.replacedMany',
+  'current match': 'find.currentMatch',
+  'on line': 'find.onLine'
+}
+const phrases = Object.defineProperties(
+  {},
+  Object.fromEntries(Object.entries(PHRASES).map(([en, key]) => [en, { enumerable: true, get: () => tr(key) }]))
+)
+
+/** Opens the search panel with the Replace field focused (it has none in a read-only note). */
+export function openReplace(view: EditorView): boolean {
+  openSearchPanel(view)
+  view.dom.querySelector<HTMLInputElement>('.cm-search [name=replace]')?.focus()
+  return true
+}
+
 const extensions = [
+  EditorState.phrases.of(phrases),
   readOnly.of([]),
   history(),
   drawSelection(),
@@ -97,7 +131,8 @@ const extensions = [
   syntaxHighlighting(highlight),
   livePreview,
   search({ top: true }),
-  keymap.of([...searchKeymap, ...historyKeymap, ...defaultKeymap]),
+  // Cmd-H hides the app on macOS, so Replace lives on Cmd-Alt-F there (as in the app menu).
+  keymap.of([{ key: 'Mod-h', mac: 'Mod-Alt-f', run: openReplace }, ...searchKeymap, ...historyKeymap, ...defaultKeymap]),
   ...aiEditExtensions,
   theme
 ]

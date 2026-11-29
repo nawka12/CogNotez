@@ -26,8 +26,10 @@ export async function connectCdp(port) {
   await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej })
   let id = 0
   const pending = new Map()
+  const events = []
   ws.onmessage = (m) => {
     const d = JSON.parse(m.data)
+    if (d.method) events.push(d)
     if (d.id && pending.has(d.id)) { const { res, rej } = pending.get(d.id); pending.delete(d.id); if (d.error) rej(new Error(d.error.message)); else res(d.result) }
   }
   const send = (method, params = {}) => new Promise((res, rej) => { const i = ++id; pending.set(i, { res, rej }); ws.send(JSON.stringify({ id: i, method, params })) })
@@ -38,7 +40,7 @@ export async function connectCdp(port) {
     return r.result.value
   }
   return {
-    port, ev, send,
+    port, ev, send, events,
     async shot(path, clip) {
       const r = await send('Page.captureScreenshot', { format: 'png', ...(clip ? { clip: { ...clip, scale: 1 } } : {}) })
       writeFileSync(path, Buffer.from(r.data, 'base64'))
