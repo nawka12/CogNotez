@@ -35,6 +35,10 @@ class MemoryTransport implements Transport {
 
   MemoryTransport(this.remote, [MemoryHooks? hooks]) : hooks = hooks ?? MemoryHooks();
 
+  /// Tests may reshape what this device sees: the listing it gets and the bytes a read returns (null = not found).
+  ListResult Function(ListResult)? filterList;
+  Uint8List? Function(String name, Uint8List? bytes)? filterRead;
+
   Future<void> _step(MemoryOp op, String name) async {
     await hooks.before?.call(op, name);
   }
@@ -52,7 +56,8 @@ class MemoryTransport implements Transport {
   Future<Uint8List?> read(String name) async {
     await _step(MemoryOp.read, name);
     final b = remote.files[name];
-    return b == null ? null : Uint8List.fromList(b);
+    final bytes = b == null ? null : Uint8List.fromList(b);
+    return filterRead == null ? bytes : filterRead!(name, bytes);
   }
 
   @override
@@ -76,6 +81,11 @@ class MemoryTransport implements Transport {
 
   @override
   Future<ListResult> list(String? cursor, {void Function(int listed)? onPage}) async {
+    final r = await _list(cursor, onPage);
+    return filterList == null ? r : filterList!(r);
+  }
+
+  Future<ListResult> _list(String? cursor, void Function(int listed)? onPage) async {
     await _step(MemoryOp.list, '');
     final from = cursor == null ? -1 : int.tryParse(cursor) ?? -1;
     if (from < 0 || from > remote.log.length) {
