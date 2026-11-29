@@ -108,3 +108,6 @@ release/
 
 # Superpowers brainstorming mockups
 .superpowers/
+
+# Gradle caches
+.gradle/

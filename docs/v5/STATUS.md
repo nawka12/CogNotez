@@ -1,6 +1,6 @@
 # v5 status / handoff
 
-*Updated 2026-11-29. The branch is `v5`; code lives in `desktop-v5/`. v4 in `desktop/` is untouched.*
+*Updated 2026-11-29. v5 is merged into `main` (also kept on branch `v5`); code lives in `desktop-v5/`. v4 in `desktop/` is untouched. 5.0.0 is released.*
 
 ## Done (committed)
 | Commit | Milestone |
