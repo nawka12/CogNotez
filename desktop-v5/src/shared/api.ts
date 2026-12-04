@@ -267,6 +267,8 @@ export interface SyncSetup {
 export interface GoogleStatus {
   connected: boolean
   email: string | null
+  /** Google refused the sign-in; `connected` and `email` stay set until the user reconnects or disconnects. */
+  expired: boolean
   /** False until a Google OAuth client is available (built in, or imported). */
   clientConfigured: boolean
 }

@@ -31,8 +31,13 @@ export function startSyncStatus(): () => void {
   void loadSync()
   void loadGoogle()
   let lastConflicts = -1
+  let lastError: string | null = null
   return window.api.onSyncStatus((s) => {
     sync.status = s
+    if (s.lastError !== lastError) {
+      lastError = s.lastError
+      void loadGoogle() // an expired sign-in drops the account, so Settings swaps Disconnect for Connect
+    }
     if (s.conflicts !== lastConflicts) {
       lastConflicts = s.conflicts
       void refresh() // new or resolved conflicted copies change the note list

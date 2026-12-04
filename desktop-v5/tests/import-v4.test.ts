@@ -329,7 +329,7 @@ describe('importing a v4 profile: Google client and sync flag', () => {
     expect(google.hasImportedClient()).toBe(true)
     expect(settings.get('sys.google_client_id')).toBe('v4-client.apps.googleusercontent.com')
     expect(secrets.get('google_client_secret')).toBe('v4-secret')
-    expect(google.status()).toEqual({ connected: false, email: null, clientConfigured: true })
+    expect(google.status()).toEqual({ connected: false, email: null, expired: false, clientConfigured: true })
     expect([...secrets.keys()]).toEqual(['google_client_secret']) // no tokens
   })
 

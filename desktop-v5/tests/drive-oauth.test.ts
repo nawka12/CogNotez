@@ -49,10 +49,10 @@ describe('PKCE', () => {
 describe('connect', () => {
   it('signs in through the loopback redirect and stores the tokens', async () => {
     const { auth, secrets, opened } = rig()
-    expect(auth.status()).toEqual({ connected: false, email: null, clientConfigured: true })
+    expect(auth.status()).toEqual({ connected: false, email: null, expired: false, clientConfigured: true })
     const r = await auth.connect()
     expect(r.email).toBe('tester@example.test')
-    expect(auth.status()).toEqual({ connected: true, email: 'tester@example.test', clientConfigured: true })
+    expect(auth.status()).toEqual({ connected: true, email: 'tester@example.test', expired: false, clientConfigured: true })
     const saved = JSON.parse(secrets.get('google_oauth_tokens')!) as Record<string, unknown>
     expect(saved).toMatchObject({ refresh_token: 'rt-fake', email: 'tester@example.test' })
     const u = new URL(opened[0]!)
@@ -145,16 +145,23 @@ describe('access tokens', () => {
     expect(fake.state.tokenRequests).toHaveLength(before + 1)
   })
 
-  it('turns invalid_grant into the human message', async () => {
+  it('turns invalid_grant into the human message and keeps the account listed as expired', async () => {
     const { auth } = rig()
     await auth.connect()
     fake.state.refreshInvalid = true
     try {
       await expect(auth.getAccessToken(true)).rejects.toThrow(EXPIRED_MESSAGE)
       expect(EXPIRED_MESSAGE).toBe('Google sign-in expired. Reconnect in Settings.')
+      expect(auth.status()).toEqual({ connected: true, email: 'tester@example.test', expired: true, clientConfigured: true })
+      const before = fake.state.tokenRequests.length
+      await expect(auth.getAccessToken()).rejects.toThrow(EXPIRED_MESSAGE) // no more round trips to Google
+      expect(fake.state.tokenRequests).toHaveLength(before)
     } finally {
       fake.state.refreshInvalid = false
     }
+    await auth.connect() // Reconnect clears it
+    expect(auth.status().expired).toBe(false)
+    await expect(auth.getAccessToken(true)).resolves.toBeTypeOf('string')
   })
 
   it('says so when no account is connected', async () => {

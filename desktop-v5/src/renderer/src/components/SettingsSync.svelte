@@ -56,6 +56,7 @@
     connecting = true
     try {
       await window.api.google.connect()
+      if (status?.configured && status.transport === 'gdrive') void syncNow() // resume now, not at the next 5-minute round
     } catch (e) {
       fail(e)
     }
@@ -96,7 +97,7 @@
       setupError = errorText(err)
     }
     busy = false
-    await loadSync()
+    await Promise.all([loadSync(), loadGoogle()]) // a refused sign-in marks the account expired
   }
 
   async function unlock(e: SubmitEvent): Promise<void> {
@@ -262,8 +263,19 @@
   <h3>{t('google.title')}</h3>
   {#if google?.connected}
     <div class="row">
-      <span class="ok">{google.email ? t('google.connected', { email: google.email }) : t('google.connectedNoEmail')}</span>
-      <button class="btn" onclick={askDisconnect}>{t('google.disconnect')}</button>
+      {#if google.expired}
+        <span class="acct bad">{google.email ? t('google.expired', { email: google.email }) : t('google.expiredNoEmail')}</span>
+      {:else}
+        <span class="acct">{google.email ? t('google.connected', { email: google.email }) : t('google.connectedNoEmail')}</span>
+      {/if}
+      <div class="grp">
+        {#if google.expired}
+          <button class="btn primary" disabled={connecting} onclick={() => void connect()}>
+            {connecting ? t('google.connecting') : t('google.reconnect')}
+          </button>
+        {/if}
+        <button class="btn" onclick={askDisconnect}>{t('google.disconnect')}</button>
+      </div>
     </div>
   {:else}
     <div class="acts">
@@ -401,10 +413,13 @@
     font-size: 13px;
     overflow-wrap: anywhere;
   }
-  .ok {
+  .acct {
     color: var(--ok);
     font-size: 14px;
     overflow-wrap: anywhere;
+  }
+  .acct.bad {
+    color: var(--rubric);
   }
   .acts {
     display: flex;

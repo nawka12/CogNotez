@@ -44,6 +44,8 @@ interface StoredTokens {
   access_token: string
   expires_at: number
   email: string
+  /** Google refused the refresh token; kept so Settings can still name the account to reconnect. */
+  expired?: true
 }
 
 const b64url = (b: Buffer): string => b.toString('base64url')
@@ -89,7 +91,13 @@ export function createGoogleAuth(deps: GoogleAuthDeps) {
     try {
       const t = JSON.parse(raw) as Partial<StoredTokens>
       if (typeof t.refresh_token !== 'string' || typeof t.access_token !== 'string' || typeof t.expires_at !== 'number') return null
-      return { refresh_token: t.refresh_token, access_token: t.access_token, expires_at: t.expires_at, email: typeof t.email === 'string' ? t.email : '' }
+      return {
+        refresh_token: t.refresh_token,
+        access_token: t.access_token,
+        expires_at: t.expires_at,
+        email: typeof t.email === 'string' ? t.email : '',
+        ...(t.expired === true ? { expired: true as const } : {})
+      }
     } catch {
       return null
     }
@@ -223,9 +231,17 @@ export function createGoogleAuth(deps: GoogleAuthDeps) {
     async getAccessToken(force = false): Promise<string> {
       const tokens = readTokens()
       if (!tokens) throw new SyncError(NOT_CONNECTED)
+      if (tokens.expired) throw new SyncError(EXPIRED_MESSAGE)
       if (!force && tokens.expires_at - now() > REFRESH_MARGIN_MS) return tokens.access_token
       refreshing ??= (async () => {
-        const j = await tokenRequest({ grant_type: 'refresh_token', refresh_token: tokens.refresh_token })
+        const j = await tokenRequest({ grant_type: 'refresh_token', refresh_token: tokens.refresh_token }).catch((e: unknown) => {
+          // Google refused the refresh token for good: mark it so Settings offers Reconnect for this account
+          // (unless a reconnect already stored a new one meanwhile).
+          if (e instanceof SyncError && e.message === EXPIRED_MESSAGE && readTokens()?.refresh_token === tokens.refresh_token) {
+            deps.secrets.set('google_oauth_tokens', JSON.stringify({ ...tokens, expired: true }))
+          }
+          throw e
+        })
         const access = j['access_token']
         if (typeof access !== 'string') throw new SyncError('Google sign-in failed: no access token returned.')
         const next: StoredTokens = {
@@ -259,7 +275,12 @@ export function createGoogleAuth(deps: GoogleAuthDeps) {
 
     status(): GoogleStatus {
       const tokens = readTokens()
-      return { connected: tokens !== null, email: tokens ? tokens.email || null : null, clientConfigured: client() !== null }
+      return {
+        connected: tokens !== null,
+        email: tokens ? tokens.email || null : null,
+        expired: tokens?.expired === true,
+        clientConfigured: client() !== null
+      }
     },
 
     email: (): string | null => readTokens()?.email || null,
