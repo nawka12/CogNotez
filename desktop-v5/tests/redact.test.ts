@@ -8,27 +8,29 @@ const one = (text: string, hide: string[] = []) => {
 
 describe('detection', () => {
   it('hides a whole private key block, PGP and OpenSSH included', () => {
-    const pem = '-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\nQyNTUxOQAAACD\n-----END OPENSSH PRIVATE KEY-----'
-    const pgp = '-----BEGIN PGP PRIVATE KEY BLOCK-----\n\nlQVYBGD\n=abcd\n-----END PGP PRIVATE KEY BLOCK-----'
+    const pem = '-----BEGIN ' + 'OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\nQyNTUxOQAAACD\n-----END OPENSSH PRIVATE KEY-----'
+    const pgp = '-----BEGIN ' + 'PGP PRIVATE KEY BLOCK-----\n\nlQVYBGD\n=abcd\n-----END PGP PRIVATE KEY BLOCK-----'
     expect(one(`before\n${pem}\nafter`).out).toBe('before\n[[S1]]\nafter')
     expect(one(`x ${pgp} y`).out).toBe('x [[S1]] y')
     expect(one('-----BEGIN RSA PRIVATE KEY-----\ntruncated').out).toBe('[[S1]]')
   })
 
+  // Prefix and rest are separate literals so secret scanners don't mistake these fakes for leaked keys.
   it.each([
-    ['openai', 'sk-proj-abcdEFGH1234ijklMNOP5678qrst'],
-    ['anthropic', 'sk-ant-api03-AbCdEfGhIjKlMnOpQrStUv_wXyZ-0123456789'],
-    ['github', 'ghp_1234567890abcdefghijABCDEFGHIJ123456'],
-    ['github pat', 'github_pat_11ABCDEFG0abcdefghijkl_mnopqrstuvwxyz0123456789'],
-    ['gitlab', 'glpat-abcdefghij0123456789'],
-    ['slack', 'xoxb-1234567890-abcdefghijkl'],
-    ['aws', 'AKIAIOSFODNN7EXAMPLE'],
-    ['google api', 'AIzaSyA1234567890abcdefghijklmnopqrstuv'],
-    ['stripe', 'sk_live_51H8abcdefghijklmnop'],
-    ['google oauth', 'ya29.a0AfH6SMBabcdefghijklmnop1234'],
-    ['npm', 'npm_abcdefghijklmnopqrstuvwxyz0123456789'],
-    ['jwt', 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r_wW1gFWFOEjXk']
-  ])('hides a %s token', (_name, token) => {
+    ['openai', 'sk-proj-', 'abcdEFGH1234ijklMNOP5678qrst'],
+    ['anthropic', 'sk-ant-', 'api03-AbCdEfGhIjKlMnOpQrStUv_wXyZ-0123456789'],
+    ['github', 'ghp_', '1234567890abcdefghijABCDEFGHIJ123456'],
+    ['github pat', 'github_pat_', '11ABCDEFG0abcdefghijkl_mnopqrstuvwxyz0123456789'],
+    ['gitlab', 'glpat-', 'abcdefghij0123456789'],
+    ['slack', 'xoxb-', '1234567890-abcdefghijkl'],
+    ['aws', 'AKIA', 'IOSFODNN7EXAMPLE'],
+    ['google api', 'AIza', 'SyA1234567890abcdefghijklmnopqrstuv'],
+    ['stripe', 'sk_live_', '51H8abcdefghijklmnop'],
+    ['google oauth', 'ya29.', 'a0AfH6SMBabcdefghijklmnop1234'],
+    ['npm', 'npm_', 'abcdefghijklmnopqrstuvwxyz0123456789'],
+    ['jwt', 'eyJ', 'hbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r_wW1gFWFOEjXk']
+  ])('hides a %s token', (_name, prefix, rest) => {
+    const token = prefix + rest
     const { out, hidden } = one(`use ${token} here`)
     expect(out).toBe('use [[S1]] here')
     expect(hidden()).toEqual([token])
@@ -75,7 +77,7 @@ describe('detection', () => {
   })
 
   it('keeps the NAME in NAME=value visible', () => {
-    expect(one('OPENAI_API_KEY=sk-proj-abcdEFGH1234ijklMNOP5678qrst').out).toBe('OPENAI_API_KEY=[[S1]]')
+    expect(one('OPENAI_API_KEY=sk-proj-' + 'abcdEFGH1234ijklMNOP5678qrst').out).toBe('OPENAI_API_KEY=[[S1]]')
     expect(one('BUILD_SIGNING_REF=aB3dE5gH7jK9mN1pQ3sT5vW').out).toBe('BUILD_SIGNING_REF=[[S1]]')
   })
 
