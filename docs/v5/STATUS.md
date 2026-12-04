@@ -1,6 +1,6 @@
 # v5 status / handoff
 
-*Updated 2026-11-29. v5 is merged into `main` (also kept on branch `v5`); code lives in `desktop-v5/`. v4 in `desktop/` is untouched. 5.0.0 is released.*
+*Updated 2026-12-04. v5 is merged into `main` (also kept on branch `v5`); code lives in `desktop-v5/`. v4 in `desktop/` is untouched. 5.0.0 is released; 5.0.1 (2026-12-04) adds Reconnect for an expired Google sign-in.*
 
 ## Done (committed)
 | Commit | Milestone |
