@@ -27,7 +27,8 @@
 
   const doc = $derived(tabs.current)
   const key = $derived(doc?.id ?? null)
-  const locked = $derived(!!doc?.note.locked)
+  /** Locked and not unlocked: nothing to read yet, so the drawer is off. */
+  const sealed = $derived(!!doc?.sealed)
   /** "Opus 4.8 · High" when Claude runs with an effort set. */
   const model = $derived.by(() => {
     const label = modelLabel(ai.config?.model ?? '')
@@ -69,9 +70,11 @@
     e?.preventDefault()
     if (comp.chat?.running) return stopChat()
     const text = input
-    if (!text.trim() || locked || comp.busy) return
+    if (!text.trim() || sealed || comp.busy) return
     input = ''
-    void sendChat(doc, text, research && !!ai.config?.searxngUrl)
+    void sendChat(doc, text, research && !!ai.config?.searxngUrl).then((sent) => {
+      if (!sent && !input) input = text // the review was cancelled: keep what they typed
+    })
   }
   function onkeydown(e: KeyboardEvent): void {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
@@ -83,7 +86,7 @@
     }
   }
   const ctx = (model: string | null): string => t('ai.used', { what: t(key ? 'ai.thisNote' : 'ai.noNote'), model: model ? modelLabel(model) : '' })
-  const canChip = $derived(!!doc && !locked && !comp.busy && !doc.sealed)
+  const canChip = $derived(!!doc && !sealed && !comp.busy)
 </script>
 
 <aside class="comp" aria-label={t('ai.title')}>
@@ -92,14 +95,14 @@
     <button class="model" class:remote={!ai.local} onclick={openModelList} title={t('ai.switchModel')}>
       <span class="dot"></span><span>{model}</span>
     </button>
-    <button class="icon-btn" aria-label={t('ai.clear')} title={t('ai.clear')} disabled={locked || empty} onclick={() => askClearHistory(key)}>
+    <button class="icon-btn" aria-label={t('ai.clear')} title={t('ai.clear')} disabled={sealed || empty} onclick={() => askClearHistory(key)}>
       <Icon name="trash" />
     </button>
     <button class="icon-btn" aria-label={t('ai.close')} title={t('ai.close')} onclick={() => setCompanionOpen(false)}><Icon name="x" /></button>
   </div>
 
   <div class="thread" role="log" aria-live="polite" bind:this={thread}>
-    {#if locked}
+    {#if sealed}
       <p class="empty">{t('ai.locked')}</p>
     {:else}
       {#each comp.thread as m (m.id)}
@@ -160,20 +163,20 @@
       id="ask"
       bind:value={input}
       rows="2"
-      disabled={locked}
+      disabled={sealed}
       placeholder={t(key ? 'ai.placeholderNote' : 'ai.placeholderGlobal')}
       {onkeydown}
     ></textarea>
     <div class="composer-row">
       {#if ai.config?.searxngUrl}
-        <label class="research"><input type="checkbox" bind:checked={research} disabled={locked} /> {t('ai.research')}</label>
+        <label class="research"><input type="checkbox" bind:checked={research} disabled={sealed} /> {t('ai.research')}</label>
       {:else}
         <span></span>
       {/if}
       {#if comp.chat?.running}
         <button class="btn" type="button" aria-label={t('ai.stop')} title={t('ai.stop')} onclick={stopChat}><Icon name="stop" />{t('ai.stop')}</button>
       {:else}
-        <button class="btn primary" type="submit" aria-label={t('ai.send')} disabled={locked || comp.busy || !input.trim()}><Icon name="up" /></button>
+        <button class="btn primary" type="submit" aria-label={t('ai.send')} disabled={sealed || comp.busy || !input.trim()}><Icon name="up" /></button>
       {/if}
     </div>
     <p class="hint">{hint}</p>

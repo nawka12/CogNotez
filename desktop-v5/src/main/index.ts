@@ -270,6 +270,7 @@ void app.whenReady().then(async () => {
   const store = createStore(db, undefined, {
     onLocksChanged(ids) {
       for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('locks:changed', { ids })
+      ai.forget(ids) // declared below; locks only change at runtime, after setup. A locked note's chat is memory-only
     }
   })
   // Unlocked notes lock when the screen locks or the machine sleeps, and on quit (also on idle, inside the store).

@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import Companion from './components/Companion.svelte'
   import ClosingDialog from './components/ClosingDialog.svelte'
+  import AiReview from './components/AiReview.svelte'
   import Confirm from './components/Confirm.svelte'
   import EmptyState from './components/EmptyState.svelte'
   import Icon from './components/Icon.svelte'
@@ -20,7 +21,7 @@
   import Toast from './components/Toast.svelte'
   import { locale, t } from './i18n'
   import { notesChanged } from './state/actions'
-  import { ai, loadAiConfig, setCompanionOpen, startAiEvents, toggleCompanion } from './state/ai.svelte'
+  import { ai, forgetReviews, loadAiConfig, setCompanionOpen, startAiEvents, toggleCompanion } from './state/ai.svelte'
   import './state/aiedit.svelte'
   import { appMenu, runCommand } from './state/commands'
   import { startContextMenu } from './state/contextMenu'
@@ -44,7 +45,7 @@
       e.preventDefault()
       e.stopPropagation()
       toggleCompanion()
-    } else if (e.key === 'Escape' && !ui.paletteOpen && !ui.confirm && !ui.prompt && !ui.passwordDialog) {
+    } else if (e.key === 'Escape' && !ui.paletteOpen && !ui.confirm && !ui.prompt && !ui.aiReview && !ui.passwordDialog) {
       if (ui.sideOpen) ui.sideOpen = false
       else if (ui.view === 'settings') ui.view = 'notes'
     }
@@ -69,7 +70,10 @@
     void refresh()
     void restoreSession()
     const offChanged = window.api.onNotesChanged(({ ids }) => notesChanged(ids))
-    const offLocks = window.api.onLocksChanged(({ ids }) => sealOpen(ids))
+    const offLocks = window.api.onLocksChanged(({ ids }) => {
+      forgetReviews(ids)
+      sealOpen(ids)
+    })
     const offFlush = window.api.onFlushRequest(flushAll)
     const offMenu = window.api.onMenuCommand(runCommand)
     const offContext = startContextMenu()
@@ -118,6 +122,7 @@
 <Confirm />
 <ClosingDialog />
 <Prompt />
+<AiReview />
 <PasswordDialog />
 <ImportSummary />
 <ShortcutDialog />

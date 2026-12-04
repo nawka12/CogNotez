@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { build, estimateTokens, NOTICE, SHARED_SYSTEM, TASKS, UNTRUSTED } from '../src/main/ai/prompts'
+import { build, estimateTokens, HIDDEN_NOTE, NOTICE, SHARED_SYSTEM, TASKS, UNTRUSTED } from '../src/main/ai/prompts'
 import type { AiRequest, AiTaskKind } from '../src/shared/api'
 
 const req = (kind: AiTaskKind, text: string, extra: Partial<AiRequest> = {}): AiRequest => ({ kind, noteId: 'note-12345678', text, ...extra })
@@ -121,5 +121,16 @@ describe('context budget', () => {
     expect(used(b)).toBeLessThanOrEqual(100_000 - 1024)
     const s = build({ req: req('summarize', long(20000)), contextTokens: 1024 })
     expect(used(s)).toBeLessThanOrEqual(1024 - 256)
+  })
+
+  it('hidden: true adds the placeholder rule to the system prompt of chat and tasks, and only then', () => {
+    for (const k of ['chat', 'fix', 'summarize'] as const) {
+      const r = req(k, 'abc [[S1]]', { input: 'hi' })
+      const on = build({ req: r, contextTokens: 8192, hidden: true })
+      expect(sys(on)).toContain(HIDDEN_NOTE)
+      expect(on.instructions).toContain(HIDDEN_NOTE)
+      expect(sys(build({ req: r, contextTokens: 8192 }))).not.toContain(HIDDEN_NOTE)
+    }
+    expect(HIDDEN_NOTE).toContain('Keep every placeholder exactly as written')
   })
 })

@@ -65,6 +65,12 @@ From a v4 ↔ v5 gap review; each milestone has an e2e script under `tests/e2e/`
 
 **v4 gaps still open** (smaller): AI generate from a prompt, regenerate an answer, Ask AI about a selection (chat always gets the whole note), per-action AI shortcuts, copy note to clipboard, resizable sidebar, clear all AI conversations, SearXNG max results, auto-sync / sync-on-startup toggles, encryption choice after setup, a filtered/sorted search list in the sidebar (search is palette-only, 30 hits). Creating an empty tag doesn't fit v5's model (tags exist only on notes).
 
+## Secrets hidden from the AI (2026-12-04)
+- Every AI request runs through `src/shared/redact.ts` in main: private key blocks, known token shapes, URL passwords, labelled values (`password:`, `DB_PASSWORD=`, `seed:`, `kata sandi:` …) and long random strings become `[[S1]]`…; replies (and streamed chunks) get the originals back. `fix`/`translate` fail if the model drops a placeholder.
+- Locked notes work with every AI action while unlocked. The first request (and any request whose text isn't part of what was already reviewed) opens "What the AI will see" (`AiReview.svelte`): select text to hide more, click a picked item to show it again. Reviews and picks are forgotten when the note locks.
+- A locked note's chat lives in main's memory only (never `ai_messages`), dropped when the note locks.
+- Known gaps: camelCase labels (`dbPassword:`), bare account numbers and seed phrases without a label (the review covers those for locked notes; unlocked notes get auto-detection only).
+
 ## v4 → v5 migration (2026-11-29, for 5.0.0)
 - v5 updates installed v4 apps in place (same appId and GitHub feed; 5.0.0 is the first stable v5, so v4's updater offers it).
 - First launch with no v5 notes imports the v4 profile automatically (summary dialog, no clicks); with any v5 note (live or trashed) it never auto-imports and the manual offer stays.

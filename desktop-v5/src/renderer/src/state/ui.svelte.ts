@@ -33,10 +33,18 @@ export interface PromptData {
   run: (value: string) => void
 }
 
+/** "What the AI will see" for a locked note: resolves with the final hide list, or null when cancelled. */
+export interface AiReviewData {
+  text: string
+  hide: string[]
+  resolve: (hide: string[] | null) => void
+}
+
 class Ui {
   /** What the main column shows: the open note, or the settings page. */
   view = $state<'notes' | 'settings'>('notes')
   prompt = $state.raw<PromptData | null>(null)
+  aiReview = $state.raw<AiReviewData | null>(null)
   theme = $state<Theme>('system')
   filter = $state.raw<UiFilter>({ kind: 'all' })
   sideOpen = $state(false)

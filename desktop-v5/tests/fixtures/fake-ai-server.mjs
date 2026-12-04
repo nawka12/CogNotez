@@ -8,6 +8,7 @@
 // Replies:
 //   edit tasks (system says "Return only the resulting text"): the <text> with its FIRST WORD UPPERCASED + " (edited)";
 //     `continue` answers " ...and then it kept going."
+//   DROPHOLD in an edit's text: the reply is the text without its [[S1]] placeholders.
 //   tags: ["fake","test"]
 //   anything else (chat, summarize, keyPoints): "Echo: <last user message>" (the text after </search_results> when present),
 //     plus " [N sources]" when search results were in the prompt.
@@ -26,6 +27,8 @@ function replyFor(messages) {
   if (system.includes('Return only the resulting text')) {
     if (system.includes('Continue the text naturally')) return ' ...and then it kept going.'
     const text = /<text>\n([\s\S]*?)\n<\/text>/.exec(last)?.[1] ?? last
+    // DROPHOLD in the text: the "model" loses every [[S1]]-style placeholder, like a sloppy rewrite would.
+    if (text.includes('DROPHOLD')) return text.replace(/\[\[S\d+\]\]/g, '')
     return text.replace(/^(\s*)(\S+)/, (_, ws, w) => ws + w.toUpperCase()) + ' (edited)'
   }
   if (system.includes('JSON array')) return '["fake","test"]'

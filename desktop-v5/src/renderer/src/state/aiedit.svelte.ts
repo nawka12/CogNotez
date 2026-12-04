@@ -6,7 +6,7 @@ import { getChunks, getOriginalDoc } from '@codemirror/merge'
 import { aiHooks, mergeCompartment, pendingField, reviewExtension, setPending } from '../editor/aiEdit'
 import { t } from '../i18n'
 import { deltaLabel, fitResult, parseTags, wordDelta } from '../lib/aiText'
-import { abortRun, openEditMenu, runAi } from './ai.svelte'
+import { abortRun, isReviewCancel, openEditMenu, runAi } from './ai.svelte'
 import { dispatchTo, tabs } from './tabs.svelte'
 import type { Doc } from './tabs.svelte'
 import { errorText, showToast, ui } from './ui.svelte'
@@ -29,8 +29,8 @@ export const edit = new EditState()
 let lastLanguage = ''
 
 const find = (id: string): Doc | undefined => tabs.list.find((d) => d.id === id)
-/** Can the Companion work on this note? Never for locked notes, even while unlocked. */
-export const aiReady = (doc: Doc | null): doc is Doc => !!doc && !doc.note.locked && !doc.sealed && doc.note.deletedAt === null
+/** Can the Companion work on this note? Locked notes only while unlocked (main hides secrets; the user reviews the text first). */
+export const aiReady = (doc: Doc | null): doc is Doc => !!doc && !doc.sealed && doc.note.deletedAt === null
 
 interface Target {
   from: number
@@ -101,6 +101,7 @@ async function startEdit(doc: Doc, kind: EditKind, input?: string): Promise<void
   } catch (e) {
     if (edit.cur?.token !== token) return
     clearPending(doc)
+    if (isReviewCancel(e)) return // the user backed out of the review
     showToast(t('ai.error', { message: errorText(e) }))
   }
 }
@@ -230,6 +231,6 @@ export async function suggestTags(): Promise<void> {
       else showToast(t('ai.noTags'))
     })
   } catch (e) {
-    showToast(t('ai.error', { message: errorText(e) }))
+    if (!isReviewCancel(e)) showToast(t('ai.error', { message: errorText(e) }))
   }
 }

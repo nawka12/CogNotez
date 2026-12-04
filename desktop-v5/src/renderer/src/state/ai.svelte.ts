@@ -3,6 +3,7 @@ import { SvelteMap } from 'svelte/reactivity'
 import type { AiConfig, AiEvent, AiLimits, AiModel, AiRequest, AiStatus } from '../../../shared/api'
 import { t } from '../i18n'
 import { effortLevels, isLocalUrl } from '../lib/aiText'
+import { tabs } from './tabs.svelte'
 import { errorText, showToast, ui } from './ui.svelte'
 
 class AiState {
@@ -141,9 +142,42 @@ function dispatch(e: AiEvent): void {
 /** Subscribes once, from App. */
 export const startAiEvents = (): (() => void) => window.api.onAiEvent(dispatch)
 
+// ---------- review of locked notes ----------
+
+/** What the user already approved per locked note: the text they saw and the extra strings they chose to hide. */
+const reviewed = new SvelteMap<string, { text: string; hide: string[] }>()
+
+/** The user closed "What the AI will see" without sending. */
+class ReviewCancel extends Error {}
+export const isReviewCancel = (e: unknown): boolean => e instanceof ReviewCancel
+
+/** Notes that locked again: what they were shown no longer counts. */
+export function forgetReviews(ids: string[]): void {
+  for (const id of ids) reviewed.delete(id)
+}
+
+const askReview = (text: string, hide: string[]): Promise<string[] | null> =>
+  new Promise((resolve) => {
+    ui.aiReview?.resolve(null) // a stale dialog can't stay open under a new one
+    ui.aiReview = { text, hide, resolve }
+  })
+
+/** Locked notes: the user sees (and can trim) what leaves the app before the first request and whenever the text grew. */
+async function withReview(req: AiRequest): Promise<AiRequest> {
+  if (!req.noteId || !tabs.list.some((d) => d.id === req.noteId && d.note.locked)) return req
+  const seen = reviewed.get(req.noteId)
+  if (!seen?.text.includes(req.text)) {
+    const hide = await askReview(req.text, seen?.hide ?? [])
+    if (!hide) throw new ReviewCancel()
+    reviewed.set(req.noteId, { text: req.text, hide })
+    return { ...req, hide }
+  }
+  return { ...req, hide: seen.hide }
+}
+
 /** Starts a request and routes its events to `onEvent`. Rejects with the backend's message. */
 export async function runAi(req: AiRequest, onEvent: Handler): Promise<string> {
-  const { requestId } = await window.api.ai.run(req)
+  const { requestId } = await window.api.ai.run(await withReview(req))
   handlers.set(requestId, onEvent)
   ai.working = handlers.size
   for (const e of early.get(requestId) ?? []) dispatch(e)

@@ -100,7 +100,7 @@ describe('request validation', () => {
     const ok: AiRequest = { kind: 'summarize', noteId: id, text: 'hi' }
     const bad: unknown[] = [
       null, { ...ok, kind: 'hack' }, { ...ok, text: 5 }, { ...ok, text: 'a'.repeat(2 * 1024 * 1024 + 1) }, { ...ok, input: 'a'.repeat(4001) },
-      { ...ok, research: 'yes' }, { ...ok, extra: 1 }, { ...ok, noteId: null }, { ...ok, noteId: 'x' }, { kind: 'chat', noteId: null, text: '' },
+      { ...ok, research: 'yes' }, { ...ok, hide: 'a' }, { ...ok, hide: [1] }, { ...ok, hide: Array(201).fill('a') }, { ...ok, hide: ['a'.repeat(4001)] }, { ...ok, extra: 1 }, { ...ok, noteId: null }, { ...ok, noteId: 'x' }, { kind: 'chat', noteId: null, text: '' },
       { ...ok, kind: 'translate' }
     ]
     for (const r of bad) expect(() => ai.run(r, sink)).toThrow()
@@ -141,15 +141,64 @@ describe('run', () => {
     expect(fake.state.count).toBe(before)
   })
 
-  it('refuses locked notes, even while unlocked, before any network call', async () => {
-    const note = t.store.notes.create({ title: 'secret', body: 'top secret' })
+  it('lets a locked, unlocked note use the AI, hides its secrets, and restores them in the reply', async () => {
+    const note = t.store.notes.create({ title: 'keys', body: 'x' })
     await t.store.locks.setPassword(note.id, 'correct horse')
     await t.store.locks.unlock(note.id, 'correct horse')
-    const before = fake.state.count
-    for (const kind of ['chat', 'summarize', 'rewrite'] as const) {
-      expect(() => t.ai.run({ kind, noteId: note.id, text: 'top secret', input: 'x' }, t.sink)).toThrow('note is locked')
+    const secret = 'hunter2-pw'
+    const text = `password: ${secret}\nbody`
+    const ev = await t.ask({ kind: 'chat', noteId: note.id, text, input: `what is ${secret}?`, hide: [secret] })
+    const sent = JSON.stringify(fake.state.lastBody)
+    expect(sent).toContain('[[S1]]')
+    expect(sent).toContain('hidden behind placeholders')
+    expect(sent).not.toContain(secret)
+    expect(ev.at(-1)).toMatchObject({ type: 'done', text: `Echo: what is ${secret}?` })
+    const chunks = ev.flatMap((e) => (e.type === 'chunk' ? [e.delta] : [])).join('')
+    expect(chunks).toBe(`Echo: what is ${secret}?`)
+    expect(chunks).not.toContain('[[')
+    // an edit works too, and its reply comes back restored
+    const edit = await t.ask({ kind: 'fix', noteId: note.id, text: `${secret} is here`, hide: [secret] })
+    expect(JSON.stringify(fake.state.lastBody)).not.toContain(secret)
+    expect(edit.at(-1)).toMatchObject({ type: 'done', text: `${secret} is here (edited)` })
+    // the request without a note or any secret is unchanged: no placeholder notice
+    await t.ask({ kind: 'chat', noteId: null, text: '', input: 'plain' })
+    expect(JSON.stringify(fake.state.lastBody)).not.toContain('hidden behind placeholders')
+  })
+
+  it('a fix or translate that loses a placeholder fails and changes nothing', async () => {
+    const note = t.store.notes.create({ body: 'x' })
+    for (const kind of ['fix', 'translate'] as const) {
+      const ev = await t.ask({ kind, noteId: note.id, text: 'DROPHOLD token: abc123xyz', input: 'German' })
+      expect(ev.at(-1)).toMatchObject({ type: 'error', error: 'The AI dropped some hidden text, so nothing was changed. Try again.', aborted: false })
     }
-    expect(fake.state.count).toBe(before)
+    // a rewrite is not guarded: it may legitimately drop text
+    expect((await t.ask({ kind: 'rewrite', noteId: note.id, text: 'DROPHOLD token: abc123xyz', input: 'x' })).at(-1)).toMatchObject({ type: 'done' })
+  })
+
+  it('a locked note chat is kept in memory only, and forget() drops it', async () => {
+    const note = t.store.notes.create({ body: 'x' })
+    const other = t.store.notes.create({ body: 'y' })
+    await t.store.locks.setPassword(note.id, 'correct horse')
+    await t.store.locks.unlock(note.id, 'correct horse')
+    await t.ask({ kind: 'chat', noteId: note.id, text: 'x', input: 'first' })
+    await t.ask({ kind: 'chat', noteId: other.id, text: 'y', input: 'open one' })
+    await t.ask({ kind: 'chat', noteId: note.id, text: 'x', input: 'second' })
+    const msgs = t.ai.thread(note.id)
+    expect(msgs.map((m) => [m.role, m.content])).toEqual([['user', 'first'], ['assistant', 'Echo: first'], ['user', 'second'], ['assistant', 'Echo: second']])
+    expect(msgs[1]).toMatchObject({ noteId: note.id, model: 'fake' })
+    expect(msgs[0]?.model).toBeNull()
+    expect(JSON.stringify(fake.state.lastBody)).toContain('Echo: first') // history reached the model
+    const rows = t.store.db.prepare('SELECT note_id FROM ai_messages').all() as { note_id: string }[]
+    expect(rows.map((r) => r.note_id)).toEqual([other.id, other.id])
+    t.ai.forget([note.id])
+    expect(t.ai.thread(note.id)).toEqual([])
+    expect(t.ai.thread(other.id)).toHaveLength(2)
+    await t.ask({ kind: 'chat', noteId: note.id, text: 'x', input: 'again' })
+    t.ai.clearThread(note.id)
+    expect(t.ai.thread(note.id)).toEqual([])
+  })
+
+  it('still reports a missing note', () => {
     expect(() => t.ai.run({ kind: 'chat', noteId: 'missing-note-id', text: '', input: 'x' }, t.sink)).toThrow(/not found/)
   })
 

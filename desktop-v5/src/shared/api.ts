@@ -145,7 +145,7 @@ export type AiTaskKind = 'chat' | 'summarize' | 'keyPoints' | 'rewrite' | 'fix' 
 
 export interface AiRequest {
   kind: AiTaskKind
-  /** Locked notes are refused, even while unlocked. null = no note (chat only). */
+  /** null = no note (chat only). A locked note works while unlocked; its chat is never saved to history. */
   noteId: string | null
   /** The selection, or the whole note when nothing is selected. For chat: the current note text. */
   text: string
@@ -153,6 +153,8 @@ export interface AiRequest {
   input?: string
   /** Chat only: search SearXNG first and pass results as untrusted context. Never used for edits. */
   research?: boolean
+  /** Extra strings to hide from the model (picked in the review dialog), on top of the detected secrets. */
+  hide?: string[]
 }
 
 export type AiEvent =

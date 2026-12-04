@@ -1,7 +1,7 @@
 // The drawer's conversation: the stored thread of the current note, one live chat, and the unsaved summaries.
 import type { AiEvent, AiMessage } from '../../../shared/api'
 import { t } from '../i18n'
-import { abortRun, ai, runAi, toggleCompanion } from './ai.svelte'
+import { abortRun, ai, isReviewCancel, runAi, toggleCompanion } from './ai.svelte'
 import { dispatchTo, tabs } from './tabs.svelte'
 import type { Doc } from './tabs.svelte'
 import { errorText, showToast, ui } from './ui.svelte'
@@ -41,8 +41,8 @@ class Companion {
 export const comp = new Companion()
 let chatSeq = 0
 
-/** What the AI may read of a note: nothing when locked, even while it is unlocked. */
-export const readable = (doc: Doc | null): boolean => !doc || !doc.note.locked
+/** What the AI may read of a note: everything unless it is sealed (locked and not unlocked). */
+export const readable = (doc: Doc | null): boolean => !doc || !doc.sealed
 
 export async function loadThread(key: string | null): Promise<void> {
   comp.key = key
@@ -56,9 +56,10 @@ export async function loadThread(key: string | null): Promise<void> {
   if (comp.key === key) comp.thread = rows
 }
 
-export async function sendChat(doc: Doc | null, input: string, research: boolean): Promise<void> {
+/** False when the user backed out of the review, so the caller can give the message back. */
+export async function sendChat(doc: Doc | null, input: string, research: boolean): Promise<boolean> {
   const text = input.trim()
-  if (!text || comp.busy || !readable(doc)) return
+  if (!text || comp.busy || !readable(doc)) return true
   const key = doc?.id ?? null
   const id = ++chatSeq
   comp.chat = { id, key, requestId: '', user: text, text: '', error: null, research, running: true }
@@ -81,11 +82,15 @@ export async function sendChat(doc: Doc | null, input: string, research: boolean
     if (comp.chat?.id === id) comp.chat.requestId = rid
     if (comp.chat?.id !== id || !comp.chat.running) abortRun(rid) // stopped or replaced while starting
   } catch (e) {
-    if (comp.chat?.id === id) {
-      comp.chat.running = false
-      comp.chat.error = errorText(e)
+    if (comp.chat?.id !== id) return true
+    if (isReviewCancel(e)) {
+      comp.chat = null // backed out of the review: no bubble, nothing was sent
+      return false
     }
+    comp.chat.running = false
+    comp.chat.error = errorText(e)
   }
+  return true
 }
 
 export function stopChat(): void {
@@ -97,7 +102,7 @@ export function stopChat(): void {
 
 /** Summarize / Key points on the selection, or the whole note. */
 export async function runQuick(doc: Doc, kind: QuickResult['kind']): Promise<void> {
-  if (comp.busy || doc.sealed || doc.note.locked) return
+  if (comp.busy || doc.sealed) return
   const sel = doc.cm.selection.main
   const text = sel.empty ? doc.cm.doc.toString() : doc.cm.sliceDoc(sel.from, sel.to)
   if (!text.trim()) return void showToast(t('ai.nothingToRead'))
@@ -118,6 +123,7 @@ export async function runQuick(doc: Doc, kind: QuickResult['kind']): Promise<voi
     if (!item.running) abortRun(item.requestId)
   } catch (e) {
     item.running = false
+    if (isReviewCancel(e)) return dismissQuick(item) // backed out of the review: nothing was sent
     item.error = errorText(e)
   }
 }
