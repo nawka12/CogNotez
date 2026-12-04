@@ -1,8 +1,9 @@
 // Live preview: Markdown renders in place and shows its source wherever the selection touches it.
 // Inline marks reveal per line; tables and HTML blocks are block widgets (a StateField, as CodeMirror requires)
-// and reveal as a whole. Nothing here changes the text except the task checkbox, which is one undoable edit.
+// and reveal as a whole. Nothing here changes the text except the task checkbox (one undoable edit) and a table cell
+// edited in place (normal typing).
 import { StateField } from '@codemirror/state'
-import type { EditorState, Range, TransactionSpec } from '@codemirror/state'
+import type { EditorState, Line, Range, TransactionSpec } from '@codemirror/state'
 import { Decoration, EditorView, ViewPlugin, WidgetType, keymap } from '@codemirror/view'
 import type { DecorationSet, ViewUpdate } from '@codemirror/view'
 import { isolateHistory } from '@codemirror/commands'
@@ -10,6 +11,7 @@ import { syntaxTree } from '@codemirror/language'
 import { getChunks } from '@codemirror/merge'
 import type { SyntaxNode, Tree } from '@lezer/common'
 import { renderMarkdown } from '../lib/markdown'
+import { splitRow, tableShape, unescapeCell, writeCell } from './tableCells'
 
 /** During an AI review everything shows as source, so the merge view's marks sit on the real text. */
 const raw = (s: EditorState): boolean => getChunks(s) !== null
@@ -53,6 +55,21 @@ function placeholder(text: string): HTMLElement {
   return el
 }
 
+function fill(el: HTMLElement, src: string): void {
+  el.className = 'cm-lp-block prose'
+  el.innerHTML = renderMarkdown(src) // sanitized by DOMPurify
+  for (const m of el.querySelectorAll<HTMLMediaElement>('video, audio')) {
+    m.controls = true
+    m.preload = 'metadata'
+  }
+  // Remote images are blocked by the CSP anyway; don't try.
+  for (const img of el.querySelectorAll('img')) if (!SAFE_IMG.test(img.getAttribute('src') ?? '')) img.replaceWith(placeholder(img.alt || img.src))
+  if (!el.innerHTML.trim()) {
+    el.className = 'cm-lp-block cm-lp-raw'
+    el.textContent = src
+  }
+}
+
 class BlockWidget extends WidgetType {
   constructor(
     readonly src: string,
@@ -65,24 +82,20 @@ class BlockWidget extends WidgetType {
   }
   toDOM(): HTMLElement {
     const el = document.createElement('div')
-    el.className = 'cm-lp-block prose'
     if (this.table) el.dataset.table = ''
-    el.innerHTML = renderMarkdown(this.src) // sanitized by DOMPurify
-    for (const m of el.querySelectorAll<HTMLMediaElement>('video, audio')) {
-      m.controls = true
-      m.preload = 'metadata'
-    }
-    // Remote images are blocked by the CSP anyway; don't try.
-    for (const img of el.querySelectorAll('img')) if (!SAFE_IMG.test(img.getAttribute('src') ?? '')) img.replaceWith(placeholder(img.alt || img.src))
-    if (!el.innerHTML.trim()) {
-      el.className = 'cm-lp-block cm-lp-raw'
-      el.textContent = this.src
-    }
+    fill(el, this.src)
     return el
   }
-  /** Media controls work in place; any other click moves the cursor into the source. */
+  /** Typing in a cell rewrites the source: keep this DOM, and the focused cell, while the table keeps its shape. */
+  updateDOM(dom: HTMLElement): boolean {
+    return active?.dom === dom && this.table && tableShape(this.src) === active.shape
+  }
+  destroy(dom: HTMLElement): void {
+    if (active?.dom === dom) active.stop(false)
+  }
+  /** Media controls and the cell editor work in place; any other click moves the cursor into the source. */
   ignoreEvent(e: Event): boolean {
-    return !!(e.target as Element).closest?.('video, audio')
+    return !!(e.target as Element).closest?.('video, audio, .cm-lp-cell')
   }
 }
 
@@ -115,6 +128,112 @@ export const blockField = StateField.define<Blocks>({
   },
   provide: (f) => EditorView.decorations.from(f, (v) => v.decos)
 })
+
+// ---- editing one table cell in place ----
+// A textarea in the rendered cell: CodeMirror ignores its events (ignoreEvent) and its selection, and it brings its own
+// undo. Each input rewrites that cell's source as a normal transaction; the table stays rendered meanwhile (updateDOM).
+
+interface CellEdit {
+  dom: HTMLElement
+  shape: string
+  stop(refill: boolean): void
+}
+let active: CellEdit | null = null
+
+const tableAt = (view: EditorView, dom: HTMLElement): Block | undefined => {
+  const pos = view.posAtDOM(dom)
+  return view.state.field(blockField).blocks.find((b) => b.table && b.from === pos)
+}
+
+/** The source line of rendered row `row`: header, then (past the delimiter line) the body rows. */
+function rowLine(view: EditorView, b: Block, row: number): Line | null {
+  const doc = view.state.doc
+  const n = doc.lineAt(b.from).number + (row ? row + 1 : 0)
+  return n <= doc.lineAt(b.to).number ? doc.line(n) : null
+}
+
+function editCell(view: EditorView, dom: HTMLElement, row: number, col: number): boolean {
+  active?.stop(true)
+  const b = tableAt(view, dom)
+  const line = b && rowLine(view, b, row)
+  const td = dom.querySelector('table')?.rows[row]?.cells[col]
+  if (!b || !line || !td) return false
+  const cell = splitRow(line.text)[col]
+  const ta = document.createElement('textarea')
+  ta.className = 'cm-lp-cell'
+  ta.spellcheck = view.contentDOM.spellcheck
+  ta.value = cell ? unescapeCell(line.text.slice(cell.from, cell.to)) : ''
+  // As wide as the rendered content was, so the column doesn't jump; long text wraps instead.
+  const pad = getComputedStyle(td)
+  ta.style.width = `${td.clientWidth - parseFloat(pad.paddingLeft) - parseFloat(pad.paddingRight)}px`
+  td.replaceChildren(ta)
+
+  const edit: CellEdit = {
+    dom,
+    shape: tableShape(view.state.sliceDoc(b.from, b.to)),
+    stop(refill) {
+      if (active !== edit) return
+      active = null
+      ta.remove()
+      const t = refill && tableAt(view, dom)
+      if (t) fill(dom, view.state.sliceDoc(t.from, t.to))
+      view.requestMeasure()
+    }
+  }
+  active = edit
+  const leave = (up: boolean): void => {
+    const t = tableAt(view, dom)
+    edit.stop(true)
+    if (!t) return
+    const len = view.state.doc.length
+    view.dispatch({ selection: { anchor: up ? Math.max(t.from - 1, 0) : Math.min(t.to + 1, len) }, scrollIntoView: true })
+    view.focus()
+  }
+  const go = (r: number, c: number): void => {
+    const rows = dom.querySelector('table')?.rows
+    const cols = rows?.[0].cells.length ?? 0
+    const i = r * cols + c
+    if (!rows || i < 0) leave(true)
+    else if (i >= rows.length * cols) leave(false)
+    else editCell(view, dom, Math.floor(i / cols), i % cols)
+  }
+
+  ta.addEventListener('input', () => {
+    if (/[\r\n]/.test(ta.value)) {
+      const at = ta.selectionStart
+      ta.value = ta.value.replace(/\r\n?|\n/g, ' ')
+      ta.setSelectionRange(at, at)
+    }
+    const t = tableAt(view, dom)
+    const l = t && rowLine(view, t, row)
+    if (!l || view.state.readOnly) return edit.stop(true)
+    const ch = writeCell(l.text, col, ta.value)
+    if (ch) view.dispatch({ changes: { from: l.from + ch.from, to: l.from + ch.to, insert: ch.insert }, userEvent: 'input.type' })
+  })
+  ta.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return
+    if (e.key === 'Tab') go(row, col + (e.shiftKey ? -1 : 1))
+    else if (e.key === 'Enter') go(row + (e.shiftKey ? -1 : 1), col)
+    else if (e.key === 'Escape') {
+      // Into the raw table, at this cell's text.
+      const t = tableAt(view, dom)
+      const l = t && rowLine(view, t, row)
+      if (l) view.dispatch({ selection: { anchor: l.from + (splitRow(l.text)[col]?.to ?? l.length) } })
+      edit.stop(true)
+      view.focus()
+    } else return
+    e.preventDefault()
+    e.stopPropagation()
+  })
+  // Switching windows blurs too; editing goes on when the window comes back.
+  ta.addEventListener('blur', () => {
+    if (document.hasFocus()) edit.stop(true)
+  })
+  ta.focus()
+  ta.setSelectionRange(ta.value.length, ta.value.length)
+  view.requestMeasure()
+  return true
+}
 
 // ---- inline widgets ----
 
@@ -373,8 +492,11 @@ const mouse = EditorView.domEventHandlers({
     }
     const block = el.closest<HTMLElement>('.cm-lp-block')
     if (!block || e.button !== 0) return false
-    // Into the source: the clicked row of a Markdown table (header, delimiter, body rows), else the first line.
     e.preventDefault()
+    const cell = block.dataset.table !== undefined ? el.closest<HTMLTableCellElement>('td, th') : null
+    const plain = !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey
+    if (cell && plain && !view.state.readOnly && editCell(view, block, (cell.parentElement as HTMLTableRowElement).rowIndex, cell.cellIndex)) return true
+    // Into the source: the clicked row of a Markdown table (header, delimiter, body rows), else the first line.
     const start = view.state.doc.lineAt(view.posAtDOM(block))
     const row = block.dataset.table !== undefined ? (el.closest('tr')?.rowIndex ?? 0) : 0
     const line = view.state.doc.line(Math.min(start.number + (row ? row + 1 : 0), view.state.doc.lines))
@@ -412,6 +534,23 @@ const theme = EditorView.theme({
   '.cm-lp-block > :last-child': { marginBottom: '0' },
   '.cm-lp-block video, .cm-lp-block audio': { display: 'block', maxWidth: '100%', cursor: 'default' },
   '.cm-lp-block video': { maxHeight: IMG_H },
+  '.cm-lp-cell': {
+    display: 'block',
+    minWidth: '2em',
+    margin: '0',
+    padding: '0',
+    border: '0',
+    borderRadius: '2px',
+    outline: '1px solid color-mix(in srgb, var(--accent) 60%, transparent)',
+    outlineOffset: '3px',
+    background: 'transparent',
+    font: 'inherit',
+    color: 'inherit',
+    resize: 'none',
+    overflow: 'hidden',
+    fieldSizing: 'content', // grows with its text
+    overflowWrap: 'anywhere'
+  },
   '.cm-lp-raw': { whiteSpace: 'pre-wrap', font: '.8em/1.6 var(--mono)', color: 'var(--ink-3)' },
   '.cm-lp-task': { width: '.95em', height: '.95em', margin: '0 .55em 0 0', verticalAlign: '-.1em', accentColor: 'var(--accent)', cursor: 'pointer' },
   '.cm-lp-task:disabled': { cursor: 'default' },

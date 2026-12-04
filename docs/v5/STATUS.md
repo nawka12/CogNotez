@@ -71,6 +71,12 @@ From a v4 ↔ v5 gap review; each milestone has an e2e script under `tests/e2e/`
 - A locked note's chat lives in main's memory only (never `ai_messages`), dropped when the note locks.
 - Known gaps: camelCase labels (`dbPassword:`), bare account numbers and seed phrases without a label (the review covers those for locked notes; unlocked notes get auto-detection only).
 
+## Table cells edit in place (2026-12-04)
+- Clicking a rendered table cell keeps the table rendered and puts a textarea in that cell with its Markdown (`livePreview.ts` `editCell`, helpers in `editor/tableCells.ts`). Each input rewrites the cell's source as a normal transaction; `updateDOM` keeps the widget DOM (and focus) while the table keeps its shape. `|` is written as `\|`; newlines become spaces.
+- Tab/Shift-Tab: next/previous cell (past the ends: leave the table). Enter/Shift-Enter: down/up in the column. Esc: the raw table at that cell. Arrow keys into a table still reveal the source.
+- E2E: `TMPDIR=<short dir> node tests/e2e/table-edit.mjs` (CDP port 9361, real clicks and keys).
+- Next: add/remove rows and columns. Not verified: IME composition in a cell.
+
 ## v4 → v5 migration (2026-11-29, for 5.0.0)
 - v5 updates installed v4 apps in place (same appId and GitHub feed; 5.0.0 is the first stable v5, so v4's updater offers it).
 - First launch with no v5 notes imports the v4 profile automatically (summary dialog, no clicks); with any v5 note (live or trashed) it never auto-imports and the manual offer stays.

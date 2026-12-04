@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
 import { EditorSelection, EditorState } from '@codemirror/state'
+import { EditorView } from '@codemirror/view'
 import type { DecorationSet, WidgetType } from '@codemirror/view'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { blockField, inlineDecos, linkAt, livePreview, toggleTask } from '../../src/renderer/src/editor/livePreview'
@@ -205,5 +206,38 @@ describe('live preview: HTML blocks', () => {
       const el = hidden(make(src + '\n\nz')).find((h) => h.text === src)!.widget!.toDOM(null as never)
       expect(el.querySelector('video')?.controls).toBe(true)
     }
+  })
+})
+
+describe('live preview: table cells', () => {
+  const view = (readOnly: boolean): EditorView =>
+    new EditorView({
+      parent: document.body,
+      state: EditorState.create({ doc: 'x\n\n| a | b |\n| - | - |\n| 1 | [l](https://a.b) |\n\nz', extensions: [markdown({ base: markdownLanguage }), livePreview, EditorState.readOnly.of(readOnly)] })
+    })
+  const down = (v: EditorView, sel: string): void => {
+    v.contentDOM.querySelector(sel)!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }))
+  }
+  it('a click edits the cell source in place; typing writes the note', () => {
+    const v = view(false)
+    down(v, 'td:nth-child(2) a')
+    const ta = v.contentDOM.querySelector('textarea')!
+    expect(ta.value).toBe('[l](https://a.b)')
+    expect(v.contentDOM.querySelector('.cm-lp-block[data-table]')).not.toBeNull()
+    ta.value = 'x|y\nz'
+    ta.dispatchEvent(new Event('input', { bubbles: true }))
+    expect(v.state.sliceDoc(v.state.doc.line(5).from, v.state.doc.line(5).to)).toBe('| 1 | x\\|y z |')
+    expect(v.contentDOM.querySelector('textarea')).toBe(ta)
+    // A new row from elsewhere restructures the table: editing ends and the table renders fresh.
+    v.dispatch({ changes: { from: v.state.doc.line(5).to, insert: '\n| 2 | 3 |' } })
+    expect(v.contentDOM.querySelector('textarea')).toBeNull()
+    expect(v.contentDOM.querySelectorAll('.cm-lp-block tr')).toHaveLength(3)
+    v.destroy()
+  })
+  it('a read-only editor does not edit cells', () => {
+    const v = view(true)
+    down(v, 'td')
+    expect(v.contentDOM.querySelector('textarea')).toBeNull()
+    v.destroy()
   })
 })
