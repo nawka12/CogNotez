@@ -64,6 +64,10 @@ class Desk {
         if (pinned != null) 'pinned': pinned,
       });
 
+  /// A note as a database that never synced has it: this id and updatedAt, a fresh rev, no base.
+  Future<void> seed(String id, {required String title, required String body, required DateTime updatedAt}) =>
+      _run('seed', {'id': id, 'title': title, 'body': body, 'updatedAt': updatedAt.millisecondsSinceEpoch});
+
   Future<void> trash(String id) async => _run('trash', {'id': id});
   Future<void> purge(String id) async => _run('purge', {'id': id});
 
@@ -243,6 +247,34 @@ void main() {
       expect(android.firstWhere((r) => r['id'] == one)['body'], 'current text one');
       expect(android.firstWhere((r) => r['id'] == one)['tags'], ['desk']);
       expect(android.firstWhere((r) => r['id'] == two)['title'], 'Desktop two');
+    });
+
+    test('g. desktop joins with stale copies of Android\'s notes: it adopts them, no conflicted copies', skip: skip, () async {
+      final f = await fixture();
+      final one = await f.android.create(title: 'Phone one', body: 'current text one', tags: ['phone']);
+      final two = await f.android.create(title: 'Phone two', body: 'current text two');
+      await f.android.sync();
+
+      // The desktop's database from before it ever synced: the same ids, older text, fresh revs, no base.
+      final old = DateTime.utc(2026, 3, 1);
+      for (final (id, n) in [(one, 'one'), (two, 'two')]) {
+        await f.desk.seed(id, title: 'Stale $n', body: 'old text $n', updatedAt: old);
+      }
+      final only = await f.desk.create(title: 'Desktop only', body: 'never on the phone');
+
+      await f.desk.sync();
+      await f.android.sync();
+      await f.desk.sync();
+      await f.android.sync();
+
+      final android = await _androidView(f.android);
+      final desktop = _views(await f.desk.dump());
+      expect(desktop, android);
+      expect(android.map((r) => r['id']).toSet(), {one, two, only});
+      expect(android.where((r) => r['conflict_of'] != null), isEmpty);
+      expect(android.firstWhere((r) => r['id'] == one)['body'], 'current text one');
+      expect(android.firstWhere((r) => r['id'] == one)['tags'], ['phone']);
+      expect(android.firstWhere((r) => r['id'] == two)['title'], 'Phone two');
     });
 
     test('e. encrypted remote: Android joins with the passphrase and no plaintext reaches the folder', skip: skip, () async {

@@ -355,6 +355,10 @@ describe('sync scenarios', () => {
     const differs = a.store.notes.create({ title: 'Diverges', body: 'v1' }).id
     await settle([a, b], remote)
     a.store.notes.save({ id: differs, body: 'A only' }) // never uploaded to the old remote
+    // B's copy must be the newer one: a device joining with an older copy adopts the remote's (join rule), no copy.
+    const updatedAt = (d: Device): number => (d.store.db.prepare('SELECT updated_at FROM notes WHERE id = ?').get(differs) as { updated_at: number }).updated_at
+    for (let i = 0; updatedAt(b) < updatedAt(a); i++) b.store.notes.save({ id: differs, body: `B scratch ${i}` })
+    b.store.notes.save({ id: differs, body: 'B only' })
 
     const fresh = new MemoryRemote()
     const join = async (d: Device) => {
@@ -373,7 +377,7 @@ describe('sync scenarios', () => {
     expect(a.store.notes.get(same).body).toBe('base body')
     const c = copies(a)
     expect(c.map((n) => n.conflict_of)).toEqual([differs]) // two root revisions of one note, different bodies
-    expect(bodies(a).filter((x) => x === 'A only' || x === 'v1').sort()).toEqual(['A only', 'v1'])
+    expect(bodies(a).filter((x) => x === 'A only' || x === 'B only').sort()).toEqual(['A only', 'B only'])
   })
 
   it('14. a duplicate-name race on a non-atomic remote: every device applies the file readers see', async () => {

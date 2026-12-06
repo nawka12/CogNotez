@@ -10,14 +10,15 @@ import { decryptBlob, encryptBlob, mediaKey, newEnc, parseMeta, serializeMeta } 
 import type { Meta, Rand } from './crypto'
 import {
   aadOf, MAX_MEDIA_BYTES, MAX_OBJECT_BYTES, META_NAME, mediaName, objectName, parseMediaName, parseObject, parseObjectName,
-  REV_RE, serialize, sha256hex
+  REV_RE, revMs, serialize, sha256hex
 } from './format'
 import type { ObjectName, RevObject, Tombstone } from './format'
 import { buildGraphs, NoteGraph } from './graph'
 import { foldHeads } from './merge'
 import { createLocal } from './local'
 import { SyncError } from './transport'
-import type { Transport } from './transport'
+import type { ListResult, Transport } from './transport'
+import type { Snapshot } from './local'
 
 export { SyncError }
 
@@ -134,67 +135,73 @@ export async function syncRound(d: RoundDeps): Promise<RoundResult> {
     warn(`note ${id} has an unusable rev ${rev}; not uploaded`)
     return true
   }
-  const dirty = local.dirty(d.deviceName)
-  const purged = local.purged()
-  const uploads = dirty.length + purged.length
-  for (const [i, o] of dirty.entries()) {
-    if (uploads) progress('upload', i, uploads)
-    if (unusable(o.id, o.rev)) continue
-    const bytes = serialize(o)
-    if (bytes.length > MAX_OBJECT_BYTES) {
-      warn(`"${o.title || 'Untitled'}" is too large to sync (over 8 MB).`)
-      continue
-    }
-    for (const sha of o.media) {
-      const name = remoteMediaName(sha)
-      if (known.has(name) || createdNames.has(name)) continue
-      if (!hasLocalMedia(sha)) {
-        warn(`media ${sha.slice(0, 12)} is missing on this device`)
+  const upload = async (): Promise<void> => {
+    const dirty = local.dirty(d.deviceName)
+    const purged = local.purged()
+    const uploads = dirty.length + purged.length
+    for (const [i, o] of dirty.entries()) {
+      if (uploads) progress('upload', i, uploads)
+      if (unusable(o.id, o.rev)) continue
+      const bytes = serialize(o)
+      if (bytes.length > MAX_OBJECT_BYTES) {
+        warn(`"${o.title || 'Untitled'}" is too large to sync (over 8 MB).`)
         continue
       }
-      await put(name, readFileSync(localMediaPath(sha)))
+      for (const sha of o.media) {
+        const name = remoteMediaName(sha)
+        if (known.has(name) || createdNames.has(name)) continue
+        if (!hasLocalMedia(sha)) {
+          warn(`media ${sha.slice(0, 12)} is missing on this device`)
+          continue
+        }
+        await put(name, readFileSync(localMediaPath(sha)))
+      }
+      await put(objectName(o.id, o.rev, o.parents, enc), bytes)
+      local.markUploaded(o)
     }
-    await put(objectName(o.id, o.rev, o.parents, enc), bytes)
-    local.markUploaded(o)
+    for (const [i, p] of purged.entries()) {
+      progress('upload', dirty.length + i, uploads)
+      const tomb: Tombstone = { v: 2, id: p.id, rev: store.hlc.now(), parents: [p.rev], device: store.deviceId, deviceName: d.deviceName.slice(0, 100), deleted: true }
+      if (unusable(tomb.id, tomb.rev)) continue
+      await put(objectName(tomb.id, tomb.rev, tomb.parents, enc), serialize(tomb))
+      local.markTombstoneUploaded(tomb, p.rev)
+    }
+    if (uploads) progress('upload', uploads, uploads)
   }
-  for (const [i, p] of purged.entries()) {
-    progress('upload', dirty.length + i, uploads)
-    const tomb: Tombstone = { v: 2, id: p.id, rev: store.hlc.now(), parents: [p.rev], device: store.deviceId, deviceName: d.deviceName.slice(0, 100), deleted: true }
-    if (unusable(tomb.id, tomb.rev)) continue
-    await put(objectName(tomb.id, tomb.rev, tomb.parents, enc), serialize(tomb))
-    local.markTombstoneUploaded(tomb, p.rev)
-  }
-  if (uploads) progress('upload', uploads, uploads)
-  // Step 5 applies a head only to notes unchanged since here, so a note uploaded above takes its merge this round.
-  const snap = local.snapshot()
 
   // 3. List and build the graphs.
-  progress('list', 0, 0)
-  const listing = await t.list(local.cursor(), (n) => progress('list', n, 0))
-  progress('list', listing.added.length, listing.added.length)
-  const names = listing.full ? new Set<string>() : new Set(known)
-  if (!listing.full) for (const n of listing.removed) names.delete(n)
-  for (const e of listing.added) names.add(e.name)
-  for (const n of createdNames) names.add(n)
-  const objects: ObjectName[] = []
-  for (const n of names) {
-    const p = parseObjectName(n)
-    if (p && p.encrypted === enc) objects.push(p) // never read plaintext objects on an encrypted remote
-  }
-  const graphs = buildGraphs(objects)
+  let names = new Set<string>()
+  let listing!: ListResult
+  let graphs = new Map<string, NoteGraph>()
 
-  // 5 (clock). The next local rev must be greater than anything seen (within hlc.MAX_DRIFT_MS of the wall clock).
-  // receive() caps another device's far-future rev, so also receive this device's own greatest rev in full: own revs
-  // must stay unique.
-  let top = ''
-  let own = ''
-  for (const o of objects) {
-    for (const r of [o.rev, ...o.parents]) {
-      if (r > top) top = r
-      if (r > own && r.endsWith(`-${store.deviceId}`)) own = r
+  const listRemote = async (): Promise<void> => {
+    progress('list', 0, 0)
+    listing = await t.list(local.cursor(), (n) => progress('list', n, 0))
+    progress('list', listing.added.length, listing.added.length)
+    names = listing.full ? new Set<string>() : new Set(known)
+    if (!listing.full) for (const n of listing.removed) names.delete(n)
+    for (const e of listing.added) names.add(e.name)
+    const objects: ObjectName[] = []
+    for (const n of new Set([...names, ...createdNames])) {
+      const p = parseObjectName(n)
+      if (p && p.encrypted === enc) objects.push(p) // never read plaintext objects on an encrypted remote
     }
+    graphs = buildGraphs(objects)
+    for (const n of createdNames) names.add(n)
+
+    // 5 (clock). The next local rev must be greater than anything seen (within hlc.MAX_DRIFT_MS of the wall clock).
+    // receive() caps another device's far-future rev, so also receive this device's own greatest rev in full: own revs
+    // must stay unique.
+    let top = ''
+    let own = ''
+    for (const o of objects) {
+      for (const r of [o.rev, ...o.parents]) {
+        if (r > top) top = r
+        if (r > own && r.endsWith(`-${store.deviceId}`)) own = r
+      }
+    }
+    for (const r of [top, own]) if (r) store.hlc.receive(r)
   }
-  for (const r of [top, own]) if (r) store.hlc.receive(r)
 
   const cache = new Map<string, RevObject>()
   const loadByName = async (name: string): Promise<RevObject | null> => {
@@ -216,6 +223,77 @@ export async function syncRound(d: RoundDeps): Promise<RoundResult> {
   const loader = (g: NoteGraph) => async (rev: string): Promise<RevObject | null> => {
     const name = g.names.get(rev)
     return name ? loadByName(name) : null
+  }
+
+  const changed: string[] = []
+  const applyHead = async (o: RevObject, expectRev: string | null, replace = false): Promise<boolean> => {
+    if (!o.deleted) {
+      for (const sha of o.media) if (!hasLocalMedia(sha)) await download(sha)
+    }
+    return local.apply(o, expectRev, replace)
+  }
+
+  // The join rule (§7): a note is unanchored when its base is null or gone from the remote (a device that joins with
+  // copies it never synced, or a remote that lost this device's uploads). Notes handled here are skipped by step 5.
+  const joined = new Set<string>()
+
+  /**
+   * A note with exactly one remote head: adopt the head when the local copy is not newer (the wall clock only decides
+   * this, never a merge); otherwise the local copy goes up and §8 settles it. Notes with several heads are folded as
+   * usual; a note the remote has no trace of uploads again.
+   */
+  const joinUnanchored = async (s: Snapshot): Promise<void> => {
+    for (const id of [...s.revs.keys()].sort()) {
+      const rev = s.revs.get(id)!
+      const base = s.bases.get(id) ?? null
+      const g = graphs.get(id)
+      if (base !== null && g?.has(base)) continue // anchored
+      const clean = rev === base
+      // An edit made on a base the remote lost: its rev dates the edit, so the upload and §8 settle it (§9: a copy,
+      // never a loss). Only never-synced notes (base null, revs minted at migration) and clean notes are judged here.
+      if (base !== null && !clean) continue
+      if (!g) {
+        if (!clean) continue // dirty: uploads as a new note
+        warn(`the remote lost note ${id}; re-uploading this device's copy`)
+        local.restamp(id, rev)
+        continue
+      }
+      const heads = g.heads()
+      if (heads.length !== 1 || heads[0] === rev) continue
+      const name = g.names.get(heads[0]!)
+      const o = name ? await loadByName(name) : null
+      if (!o) continue
+      const remoteMs = o.deleted ? revMs(o.rev) : o.updatedAt
+      joined.add(id)
+      if (s.updated.get(id)! <= remoteMs) {
+        if (await applyHead(o, rev, true)) changed.push(id)
+      } else if (clean) {
+        warn(`the remote lost a revision of note ${id}; re-uploading this device's copy`)
+        local.restamp(id, rev)
+      }
+    }
+  }
+
+  // The join rule must see the listing before a never-synced note (no base) uploads, but only where the remote may
+  // already hold that id: on the first round with this remote, or when the saved listing has it. Every other round
+  // keeps its order (upload, then list), so merges see the freshest graph; clean notes whose base vanished are judged
+  // on the listing below.
+  let snap = local.snapshot()
+  const knownIds = new Set([...known].map((n) => parseObjectName(n)?.id))
+  if (local.cursor() === null || [...snap.revs.keys()].some((id) => !snap.bases.has(id) && knownIds.has(id))) {
+    await listRemote()
+    await joinUnanchored(snap)
+    await upload()
+    // List again, as the upload-then-list order does: merges must see what other devices wrote meanwhile (and this
+    // device's own uploads), or two devices fold different graphs. Costs one extra listing on a first round only.
+    await listRemote()
+    // Step 5 applies a head only to notes unchanged since here, so a note uploaded above takes its merge this round.
+    snap = local.snapshot()
+  } else {
+    await upload()
+    snap = local.snapshot()
+    await listRemote()
+    await joinUnanchored(snap)
   }
 
   // 4. Merge notes with several heads. Copies go up before the merge that hides the losing side.
@@ -243,6 +321,7 @@ export async function syncRound(d: RoundDeps): Promise<RoundResult> {
 
   // 5. Apply each note's single head, one transaction per note.
   const plan = (id: string): 'adopt' | 'restamp' | 'apply' | null => {
+    if (joined.has(id)) return null
     const g = graphs.get(id)!
     const heads = g.heads()
     if (heads.length !== 1) return null
@@ -256,7 +335,6 @@ export async function syncRound(d: RoundDeps): Promise<RoundResult> {
   const todo = [...graphs.keys()].sort().map((id) => [id, plan(id)] as const)
   const toApply = todo.filter(([, a]) => a === 'apply').length
   let applying = 0
-  const changed: string[] = []
   for (const [id, act] of todo) {
     if (!act) continue
     const g = graphs.get(id)!
@@ -273,10 +351,7 @@ export async function syncRound(d: RoundDeps): Promise<RoundResult> {
     const name = g.names.get(head)
     const o = name ? await loadByName(name) : null
     if (!o) continue
-    if (!o.deleted) {
-      for (const sha of o.media) if (!hasLocalMedia(sha)) await download(sha)
-    }
-    if (local.apply(o, localRev)) changed.push(id)
+    if (await applyHead(o, localRev)) changed.push(id)
   }
   if (toApply) progress('apply', toApply, toApply)
 

@@ -15,6 +15,8 @@ export interface Snapshot {
   revs: Map<string, string>
   /** sync_state.base_rev, also kept for notes that are gone (the applied tombstone). */
   bases: Map<string, string>
+  /** notes.updated_at in ms, read together with revs. Only the join rule (engine.ts) compares it with the wall clock. */
+  updated: Map<string, number>
 }
 
 export function createLocal(store: Store) {
@@ -67,11 +69,13 @@ export function createLocal(store: Store) {
     toObject,
 
     snapshot(): Snapshot {
-      const revs = new Map((db.prepare('SELECT id, rev FROM notes').all() as Row[]).map((r) => [String(r.id), String(r.rev)]))
+      const notes = db.prepare('SELECT id, rev, updated_at FROM notes').all() as Row[]
+      const revs = new Map(notes.map((r) => [String(r.id), String(r.rev)]))
+      const updated = new Map(notes.map((r) => [String(r.id), Number(r.updated_at)]))
       const bases = new Map(
         (db.prepare('SELECT id, base_rev FROM sync_state WHERE base_rev IS NOT NULL').all() as Row[]).map((r) => [String(r.id), String(r.base_rev)])
       )
-      return { revs, bases }
+      return { revs, bases, updated }
     },
 
     /** Notes whose rev differs from the agreed base, as objects to upload (built in one synchronous pass). */
@@ -123,8 +127,11 @@ export function createLocal(store: Store) {
     /**
      * Applies a head in one transaction (§7.5). Skips (returns false) when the note changed since the snapshot, has a
      * pending purge, or has local changes. Forgets a cached note key when the ciphertext is replaced.
+     * `replace` is the join rule's adoption (engine.ts): the note's base is gone from the remote, so its local content
+     * (dirty or not) is deliberately replaced by `o`. Every other check stays, so a save made since the snapshot (a
+     * changed rev) or a pending purge still wins.
      */
-    apply(o: RevObject, expectRev: string | null): boolean {
+    apply(o: RevObject, expectRev: string | null, replace = false): boolean {
       let lockKey = false
       const done = tx(db, () => {
         const cur = one('SELECT rev, locked, cipher FROM notes WHERE id = ?', o.id)
@@ -132,8 +139,9 @@ export function createLocal(store: Store) {
         if (one('SELECT 1 AS x FROM purged WHERE id = ?', o.id)) return false
         if (cur) {
           const s = one('SELECT base_rev, base_hash FROM sync_state WHERE id = ?', o.id)
-          if (s?.base_rev !== cur.rev) return false
-          if (typeof s.base_hash === 'string' && s.base_hash !== localHash(o.id)) {
+          const anchored = s?.base_rev === cur.rev
+          if (!replace && !anchored) return false
+          if (anchored && typeof s.base_hash === 'string' && s.base_hash !== localHash(o.id)) {
             // Content changed without a new rev: never overwrite it; upload it instead.
             db.prepare('UPDATE notes SET rev = ? WHERE id = ?').run(store.hlc.now(), o.id)
             return false

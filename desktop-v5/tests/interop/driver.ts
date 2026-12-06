@@ -1,6 +1,6 @@
 // CLI for the Android<->desktop interop test (android/test/interop/desktop_test.dart).
 // Usage: node driver.mjs <stateDir> <remoteDir> <command> [json]
-// Commands: sync | create | edit | trash | purge | dump. The optional json may carry `passphrase` for any command.
+// Commands: sync | create | edit | trash | purge | seed | dump. The optional json may carry `passphrase` for any command.
 // Prints one line of JSON on stdout (the new id for `create`); everything else goes to stderr.
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -18,6 +18,8 @@ interface Arg {
   body?: string
   tags?: string[]
   pinned?: boolean
+  /** `seed` only: the note's updated_at in ms. */
+  updatedAt?: number
   passphrase?: string
 }
 const arg = (rawArg ? JSON.parse(rawArg) : {}) as Arg
@@ -62,6 +64,13 @@ switch (command) {
     if (!(db.prepare('SELECT deleted_at FROM notes WHERE id = ?').get(arg.id) as { deleted_at: number | null }).deleted_at)
       store.notes.trash(arg.id)
     store.notes.deleteForever(arg.id)
+    out(arg.id)
+    break
+  case 'seed':
+    // A note as a database that never synced has it: explicit id and updatedAt, a fresh rev, no sync_state row.
+    db.prepare('INSERT INTO notes(id, title, body, created_at, updated_at, rev) VALUES (?, ?, ?, ?, ?, ?)').run(
+      arg.id, arg.title ?? '', arg.body ?? '', arg.updatedAt ?? 0, arg.updatedAt ?? 0, store.hlc.now()
+    )
     out(arg.id)
     break
   case 'dump': {

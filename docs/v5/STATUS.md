@@ -1,6 +1,6 @@
 # v5 status / handoff
 
-*Updated 2026-12-04. v5 is merged into `main` (also kept on branch `v5`); code lives in `desktop-v5/`. v4 in `desktop/` is untouched. 5.0.0 is released; 5.0.1 (2026-12-04) adds Reconnect for an expired Google sign-in; 5.0.2 (2026-12-04) hides secrets from the AI, opens the Companion to unlocked locked notes, and edits table cells in place.*
+*Updated 2026-12-06. v5 is merged into `main` (also kept on branch `v5`); code lives in `desktop-v5/`. v4 in `desktop/` is untouched. 5.0.0 is released; 5.0.1 (2026-12-04) adds Reconnect for an expired Google sign-in; 5.0.2 (2026-12-04) hides secrets from the AI, opens the Companion to unlocked locked notes, and edits table cells in place.*
 
 ## Done (committed)
 | Commit | Milestone |
@@ -77,6 +77,12 @@ From a v4 ↔ v5 gap review; each milestone has an e2e script under `tests/e2e/`
 - E2E: `TMPDIR=<short dir> node tests/e2e/table-edit.mjs` (CDP port 9361, real clicks and keys).
 - Next: add/remove rows and columns. Not verified: IME composition in a cell.
 
+## Desktop joins with stale copies (2026-12-06)
+- The desktop engine now has the Sync v2 join rule (sync-v2.md §7, "Joining with stale copies"), ported from Android `b29df16`: `engine.ts` `joinUnanchored`, `local.ts` `apply(…, replace)` and `snapshot().updated`. A note with no base, or clean with its base gone from the remote, whose id has one remote head adopts the head when its `updatedAt` is not newer (a tombstone counts by its rev time) and uploads otherwise. An edit on a vanished base still uploads.
+- The round lists before uploading only on the first round with a remote or when a never-synced note's id is in the saved listing. Difference from Android: that round lists again after uploading, so merges see the same graph as the upload-then-list order. Without the second listing the property sweep failed seeds 198 and 733 (a title decided on two different graphs); with it, seeds 1..749 pass.
+- Tests: `tests/sync-join.test.ts` (the five cases of Android's `join_test.dart`); scenario 13 now gives device B the newer copy. Interop scenario g (`android/test/interop/desktop_test.dart`: the desktop joins stale, the phone is current) needs a new `seed` command in `tests/interop/driver.ts`; it has not been run (`flutter test` runs on the other machine).
+- Checks: `npm test` 548 passed, `npm run lint`, `npm run typecheck` clean; property sweep seeds 50..249 passed.
+
 ## v4 → v5 migration (2026-11-29, for 5.0.0)
 - v5 updates installed v4 apps in place (same appId and GitHub feed; 5.0.0 is the first stable v5, so v4's updater offers it).
 - First launch with no v5 notes imports the v4 profile automatically (summary dialog, no clicks); with any v5 note (live or trashed) it never auto-imports and the manual offer stays.
@@ -123,7 +129,6 @@ On scratch copies of the real data, launched like a user (sandbox on, no `--no-s
   - While Android judges unanchored notes (one Drive search and one read per note), the status still reads "Reading the sync location".
 
 ## Next
-- **Port the join rule to the desktop** (sync-v2.md §7, "Joining with stale copies"; Android reference `b29df16`: `android/lib/sync/engine.dart` `joinUnanchored`, `local.dart` `apply(replace:)`, tests `android/test/engine/join_test.dart`). Without it, a desktop that joins with old copies of notes it never synced makes them win, as the phone did on 2026-11-29. Add the mirror of interop scenario f (desktop joins stale).
 - Try an encrypted remote on the real phone (passphrase join, DEK unwrap).
 
 ## Follow-up list (small)
