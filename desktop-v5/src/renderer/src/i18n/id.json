@@ -393,6 +393,7 @@
   "sync.syncingCount": "Menyinkronkan {done}/{total}",
   "sync.phase.upload": "Mengunggah perubahan: {done} dari {total}",
   "sync.phase.apply": "Mengunduh perubahan: {done} dari {total}",
+  "sync.phase.join": "Membandingkan catatan: {done} dari {total}",
   "sync.phase.listStart": "Membaca lokasi sinkronisasi…",
   "sync.phase.list": "Membaca lokasi sinkronisasi: {n} berkas",
   "sync.phase.merge": "Menggabungkan {n} catatan",

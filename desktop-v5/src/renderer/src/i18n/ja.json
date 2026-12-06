@@ -393,6 +393,7 @@
   "sync.syncingCount": "同期中 {done}/{total}",
   "sync.phase.upload": "変更をアップロード中: {done}/{total}",
   "sync.phase.apply": "変更をダウンロード中: {done}/{total}",
+  "sync.phase.join": "ノートを比較中: {done}/{total}",
   "sync.phase.listStart": "同期先を読み込み中…",
   "sync.phase.list": "同期先を読み込み中: {n}ファイル",
   "sync.phase.merge": "{n}件のノートを統合中",

@@ -231,9 +231,10 @@ export interface AiStatus {
 export type SyncTransportKind = 'folder' | 'gdrive'
 
 export interface SyncProgress {
-  /** upload: local changes going up; list: reading the remote file list; merge: writing merges and conflicted copies;
+  /** upload: local changes going up; list: reading the remote file list; join: reading the remote copy of notes this
+   *  device holds with no base (§7 join rule); merge: writing merges and conflicted copies;
    *  apply: bringing remote changes in (including media downloads). */
-  phase: 'upload' | 'list' | 'merge' | 'apply'
+  phase: 'upload' | 'list' | 'join' | 'merge' | 'apply'
   /** Items finished in this phase and how many there are; total is 0 when unknown (listing). */
   done: number
   total: number

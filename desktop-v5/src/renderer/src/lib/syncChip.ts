@@ -26,6 +26,7 @@ export function syncProgressText(p: SyncProgress, now: number): string {
   const text =
     p.phase === 'upload' && total > 0 ? t('sync.phase.upload', { done, total })
     : p.phase === 'apply' && total > 0 ? t('sync.phase.apply', { done, total })
+    : p.phase === 'join' && total > 0 ? t('sync.phase.join', { done, total })
     : p.phase === 'merge' && total > 0 ? t('sync.phase.merge', { n: total })
     : p.phase === 'list' ? (done > 0 ? t('sync.phase.list', { n: done }) : t('sync.phase.listStart'))
     : t('sync.syncing')
@@ -39,7 +40,7 @@ export function syncChip(s: SyncStatus | null, now: number): SyncChip {
   if (s.state === 'error') return { text: t('sync.error'), title: s.lastError ?? t('sync.error'), tone: 'bad' }
   if (s.state === 'syncing') {
     const p = s.progress
-    const counted = p && p.total > 0 && (p.phase === 'upload' || p.phase === 'apply')
+    const counted = p && p.total > 0 && (p.phase === 'upload' || p.phase === 'join' || p.phase === 'apply')
     return { text: counted ? t('sync.syncingCount', { done: p.done, total: p.total }) : t('sync.syncing'), title: t('sync.open'), tone: 'busy' }
   }
   return {

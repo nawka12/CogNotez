@@ -393,6 +393,7 @@
   "sync.syncingCount": "Lagi sinkronisasi {done}/{total}",
   "sync.phase.upload": "Ngunggah owah-owahan: {done} saka {total}",
   "sync.phase.apply": "Ngundhuh owah-owahan: {done} saka {total}",
+  "sync.phase.join": "Mbandhingaké cathetan: {done} saka {total}",
   "sync.phase.listStart": "Maca panggonan sinkronisasi…",
   "sync.phase.list": "Maca panggonan sinkronisasi: {n} berkas",
   "sync.phase.merge": "Nggabung {n} cathetan",

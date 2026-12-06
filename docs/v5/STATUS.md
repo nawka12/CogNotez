@@ -82,6 +82,7 @@ From a v4 ↔ v5 gap review; each milestone has an e2e script under `tests/e2e/`
 - The round lists before uploading only on the first round with a remote or when a never-synced note's id is in the saved listing. Difference from Android: that round lists again after uploading, so merges see the same graph as the upload-then-list order. Without the second listing the property sweep failed seeds 198 and 733 (a title decided on two different graphs); with it, seeds 1..749 pass.
 - Tests: `tests/sync-join.test.ts` (the five cases of Android's `join_test.dart`); scenario 13 now gives device B the newer copy. Interop scenario g (`android/test/interop/desktop_test.dart`: the desktop joins stale, the phone is current) needs a new `seed` command in `tests/interop/driver.ts`; passes on the friend machine with the other six (`flutter test test/interop`, 7 passed).
 - Checks: `npm test` 548 passed, `npm run lint`, `npm run typecheck` clean; property sweep seeds 50..249 passed.
+- 5.0.4: the join step reports its own progress ("Comparing notes: 40 of 160", phase `join`); 5.0.3 kept showing "Reading the sync location" for minutes while it read one remote copy per note.
 
 ## v4 → v5 migration (2026-11-29, for 5.0.0)
 - v5 updates installed v4 apps in place (same appId and GitHub feed; 5.0.0 is the first stable v5, so v4's updater offers it).

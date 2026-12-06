@@ -161,7 +161,7 @@ export function createSyncService(deps: SyncDeps) {
       else if (phase === 'merge') info(`merging ${plural(total, 'note', 'notes')}`)
       else if (phase === 'apply') info(`applying ${plural(total, 'note', 'notes')}`)
     } else if (phase === 'list' && total > 0 && done === total) info(`listed ${plural(done, 'remote file', 'remote files')}${full ? '' : ' (changes since last time)'}`)
-    else if (phase !== 'list' && done > 0 && done < total && done % LOG_EVERY === 0) info(`${phase === 'upload' ? 'uploaded' : phase === 'merge' ? 'merged' : 'applied'} ${done} of ${total}`)
+    else if (phase !== 'list' && done > 0 && done < total && done % LOG_EVERY === 0) info(`${phase === 'upload' ? 'uploaded' : phase === 'join' ? 'compared' : phase === 'merge' ? 'merged' : 'applied'} ${done} of ${total}`)
     const now = Date.now()
     if (first || (total > 0 && done >= total) || now - lastEmit >= EMIT_EVERY) {
       lastEmit = now

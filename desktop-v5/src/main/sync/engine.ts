@@ -243,6 +243,8 @@ export async function syncRound(d: RoundDeps): Promise<RoundResult> {
    * usual; a note the remote has no trace of uploads again.
    */
   const joinUnanchored = async (s: Snapshot): Promise<void> => {
+    // First pass decides everything but the remote read, so the reads can report their own progress.
+    const reads: { id: string; rev: string; clean: boolean; name: string }[] = []
     for (const id of [...s.revs.keys()].sort()) {
       const rev = s.revs.get(id)!
       const base = s.bases.get(id) ?? null
@@ -261,17 +263,22 @@ export async function syncRound(d: RoundDeps): Promise<RoundResult> {
       const heads = g.heads()
       if (heads.length !== 1 || heads[0] === rev) continue
       const name = g.names.get(heads[0]!)
-      const o = name ? await loadByName(name) : null
+      if (name) reads.push({ id, rev, clean, name })
+    }
+    for (const [i, r] of reads.entries()) {
+      progress('join', i, reads.length)
+      const o = await loadByName(r.name)
       if (!o) continue
       const remoteMs = o.deleted ? revMs(o.rev) : o.updatedAt
-      joined.add(id)
-      if (s.updated.get(id)! <= remoteMs) {
-        if (await applyHead(o, rev, true)) changed.push(id)
-      } else if (clean) {
-        warn(`the remote lost a revision of note ${id}; re-uploading this device's copy`)
-        local.restamp(id, rev)
+      joined.add(r.id)
+      if (s.updated.get(r.id)! <= remoteMs) {
+        if (await applyHead(o, r.rev, true)) changed.push(r.id)
+      } else if (r.clean) {
+        warn(`the remote lost a revision of note ${r.id}; re-uploading this device's copy`)
+        local.restamp(r.id, r.rev)
       }
     }
+    if (reads.length) progress('join', reads.length, reads.length)
   }
 
   // The join rule must see the listing before a never-synced note (no base) uploads, but only where the remote may

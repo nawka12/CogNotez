@@ -74,6 +74,7 @@ describe('sync progress', () => {
     expect(syncProgressText(progress('merge', 0, 3), NOW)).toBe('Merging 3 notes')
     expect(syncProgressText(progress('merge', 1, 1), NOW)).toBe('Merging 1 note')
     expect(syncProgressText(progress('apply', 3, 40), NOW)).toBe('Downloading changes: 3 of 40')
+    expect(syncProgressText(progress('join', 40, 160), NOW)).toBe('Comparing notes: 40 of 160')
     expect(syncProgressText(progress('upload', 0, 0), NOW)).toBe('Syncing…')
   })
   it('adds the elapsed time once the round has run for over 10 s', () => {

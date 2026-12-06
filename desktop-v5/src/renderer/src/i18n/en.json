@@ -399,6 +399,7 @@
   "sync.syncingCount": "Syncing {done}/{total}",
   "sync.phase.upload": "Uploading changes: {done} of {total}",
   "sync.phase.apply": "Downloading changes: {done} of {total}",
+  "sync.phase.join": "Comparing notes: {done} of {total}",
   "sync.phase.listStart": "Reading the sync location…",
   "sync.phase.list": "Reading the sync location: {n} files",
   "sync.phase.list_one": "Reading the sync location: {n} file",

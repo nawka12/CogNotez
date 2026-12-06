@@ -1,4 +1,5 @@
 // Engine progress (onProgress) is purely observational: phases in order, counts bounded, results unchanged.
+import { randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vitest'
 import { syncRound } from '../src/main/sync/engine'
 import { MemoryRemote } from '../src/main/sync/memory'
@@ -59,6 +60,25 @@ describe('sync progress', () => {
     expect(plain.remote.files.size).toBe(watched.remote.files.size)
     const view = (d: Device) => stateOf(d).map((n) => [n.title, n.body, n.conflict_of === null]).sort()
     expect(view(watched.b)).toEqual(view(plain.b))
+  })
+
+  it('reports a join phase for a device that joins with stale copies, ending at its total', async () => {
+    const remote = new MemoryRemote()
+    const a = await makeDevice('desktop', remote)
+    const b = await makeDevice('phone', remote, { start: Date.UTC(2026, 9, 13) + 10 * 86_400_000 })
+    const OLD = Date.UTC(2026, 2, 1)
+    const LATE = Date.UTC(2026, 9, 1)
+    const ids = [randomUUID(), randomUUID(), randomUUID()]
+    for (const id of ids) {
+      a.store.db.prepare('INSERT INTO notes(id, title, body, created_at, updated_at, rev) VALUES (?, ?, ?, ?, ?, ?)').run(id, 'A', 'a', OLD, LATE, a.store.hlc.now())
+      b.store.db.prepare('INSERT INTO notes(id, title, body, created_at, updated_at, rev) VALUES (?, ?, ?, ?, ?, ?)').run(id, 'B', 'b', OLD, OLD, b.store.hlc.now())
+    }
+    await run(a)
+    const ev: Ev[] = []
+    await run(b, ev)
+    const join = ev.filter((e) => e[0] === 'join')
+    expect(join.map((e) => e[1])).toEqual([0, 1, 2, 3])
+    expect(join.at(-1)).toEqual(['join', 3, 3])
   })
 
   it('stays quiet when there is nothing to do', async () => {
